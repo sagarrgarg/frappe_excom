@@ -19,6 +19,7 @@
   "email_source",
   "verified_by",
   "verified_on",
+  "check_tried_on",
   "catch_all",
   "consent_verdict",
   "consent_checked_on",
@@ -128,6 +129,13 @@
    "fieldname": "verified_on",
    "fieldtype": "Datetime",
    "label": "Verified On"
+  },
+  {
+   "description": "Last time Excom AI tried to check this address, whether or not a verifier answered.",
+   "fieldname": "check_tried_on",
+   "fieldtype": "Datetime",
+   "label": "Check Tried On",
+   "read_only": 1
   },
   {
    "fieldname": "catch_all",
@@ -254,7 +262,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-10 12:00:00",
+ "modified": "2026-11-19 12:00:00",
  "modified_by": "Administrator",
  "module": "Excom AI",
  "name": "Excom AI Person",

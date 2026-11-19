@@ -380,8 +380,9 @@ def verify_email(task, agent) -> str:
 	if not used and person.email_source in ("Apollo", "Prospeo") and person.provider_email_status in ("Verified", "Risky"):
 		# none of our verifiers answered: the provider's own check counts, and says whose it was
 		status, by, used = person.provider_email_status, person.email_source, person.email_source.lower()
+	# check_tried_on is stamped even when no verifier answered, so the planner waits 30 days before trying again
 	values = {"email_status": status, "verified_on": now_datetime() if used else None,
-		"verified_by": by,
+		"check_tried_on": now_datetime(), "verified_by": by,
 		"catch_all": 1 if result.get("catch_all") else 0}
 	country = frappe.db.get_value("Excom AI Company", person.company, "country")
 	if tools.available("precleared"):
@@ -701,8 +702,10 @@ def plan(agent) -> list[dict]:
 	for c in frappe.get_all("Excom AI Company", {"agent": agent.name, "status": "New"}, pluck="name",
 			limit=PER_TICK["profile_company"]):
 		specs.append({"kind": "profile_company", "subject": ("Excom AI Company", c)})
+	# no domain, nothing to search: find_contacts would return without stamping, and be queued again every tick
 	for c in frappe.get_all("Excom AI Company", {"agent": agent.name, "status": "Profiled",
-			"fit_score": [">=", FIT_FOR_CONTACTS], "contacts_checked_on": ["is", "not set"]}, pluck="name",
+			"fit_score": [">=", FIT_FOR_CONTACTS], "contacts_checked_on": ["is", "not set"], "domain": ["is", "set"]},
+			pluck="name",
 			limit=PER_TICK["find_contacts"]):
 		specs.append({"kind": "find_contacts", "subject": ("Excom AI Company", c)})
 	if cint(frappe.db.get_single_value("Excom AI Settings", "people_per_company")) > 0 and any(
@@ -715,7 +718,7 @@ def plan(agent) -> list[dict]:
 	since = add_days(now_datetime(), -30)
 	for p in frappe.db.sql("""SELECT p.name FROM `tabExcom AI Person` p JOIN `tabExcom AI Company` c ON c.name = p.company
 		WHERE c.agent = %s AND p.email_status IN ('Unknown', 'Guess') AND p.status = 'New' AND IFNULL(p.email, '') != ''
-		AND (p.verified_on IS NULL OR p.verified_on < %s) LIMIT %s""", (agent.name, since, PER_TICK["verify_email"])):
+		AND COALESCE(p.check_tried_on, p.verified_on, '2000-01-01') < %s LIMIT %s""", (agent.name, since, PER_TICK["verify_email"])):
 		specs.append({"kind": "verify_email", "subject": ("Excom AI Person", p[0])})
 	return specs
 

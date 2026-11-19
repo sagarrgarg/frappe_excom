@@ -345,6 +345,28 @@ class TestFindPeople(FrappeTestCase):
 			research.verify_email(frappe._dict(subject_name=p.name), a)
 		self.assertEqual(frappe.db.get_value("Excom AI Person", p.name, ["email_status", "verified_by"]), ("Invalid", "Reoon"))
 
+	def test_research_is_not_repeated_every_tick(self):
+		# Kiara on GGIL, 17-11: domain-less companies and unverifiable addresses were planned again on every tick
+		a = self.agent()
+		bare = self.company(a, domain=None, company_name="QA PF no domain", website=None, status="Profiled",
+			contacts_checked_on=None)
+		self.assertFalse([s for s in research.plan(a) if s["kind"] == "find_contacts" and s["subject"][1] == bare.name])
+		c = self.company(a)
+		p = frappe.get_doc({"doctype": "Excom AI Person", "company": c.name, "email": f"nobody.checks@{DOMAIN}",
+			"first_name": "Nobody", "email_source": "Hunter", "status": "New"}).insert(ignore_permissions=True)
+		self.assertTrue([s for s in research.plan(a) if s["kind"] == "verify_email" and s["subject"][1] == p.name])
+		frappe.flags.excom_ai_fake_tools = False
+		with patch.object(tools, "available", return_value=False):
+			research.verify_email(frappe._dict(subject_name=p.name), a)
+		row = frappe.db.get_value("Excom AI Person", p.name, ["email_status", "verified_on", "check_tried_on"], as_dict=True)
+		self.assertEqual((row.email_status, row.verified_on), ("Unknown", None))  # nobody verified it
+		self.assertTrue(row.check_tried_on)
+		with patch.object(tools, "available", return_value=False):
+			self.assertFalse([s for s in research.plan(a) if s["kind"] == "verify_email" and s["subject"][1] == p.name])
+		# a month on, it is tried again
+		frappe.db.set_value("Excom AI Person", p.name, "check_tried_on", frappe.utils.add_days(frappe.utils.now_datetime(), -31))
+		self.assertTrue([s for s in research.plan(a) if s["kind"] == "verify_email" and s["subject"][1] == p.name])
+
 	def test_footer_names_the_provider(self):
 		a = self.agent()
 		c = self.company(a)
