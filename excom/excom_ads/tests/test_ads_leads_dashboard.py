@@ -49,6 +49,8 @@ class TestAdsLeadsDashboard(FrappeTestCase):
 		cls.camp_a = ins({"doctype": "Ads Campaign", **sa, "campaign_name": f"{P} Camp A", "external_id": "ldc1", "status": "Active"}).name
 		cls.camp_b = ins({"doctype": "Ads Campaign", **sb, "campaign_name": f"{P} Camp B", "external_id": "ldc2", "status": "Active"}).name
 		cls.today = now_datetime().date()
+		# leads below are back-dated up to 3 hours: from that day, so a run just after midnight still sees them
+		cls.since = add_to_date(now_datetime(), hours=-4).date()
 		for scope, camp, ext, spend, leads, cur in ((sa, cls.camp_a, "ldc1", 1000, 5, cls.cur), (sb, cls.camp_b, "ldc2", 900, 3, "INR")):
 			ins({"doctype": "Ads Metric Snapshot", **scope, "level": "Campaign", "entity_external_id": ext, "date": cls.today, "campaign": camp, "currency": cur, "company_currency": cur, "exchange_rate": 1, "spend": spend, "spend_company_currency": spend, "clicks": 50, "leads": leads})
 		if not frappe.db.exists("Excom Source", SOURCE):
@@ -115,7 +117,7 @@ class TestAdsLeadsDashboard(FrappeTestCase):
 		permissions.clear_cache()
 
 	def _feed(self, **kw):
-		r = ld.feed(str(self.today), str(self.today), page_length=200, **kw)
+		r = ld.feed(str(self.since), str(self.today), page_length=200, **kw)
 		self.assertTrue(r["available"], r)
 		return {row["name"]: row for row in r["rows"] if row["lead_name"].startswith(P)}
 
@@ -135,7 +137,7 @@ class TestAdsLeadsDashboard(FrappeTestCase):
 		self.assertEqual(rows[self.pending]["sla_status"], "Pending")
 		self.assertTrue(rows[self.pending]["sla_due_at"])
 		self.assertEqual(rows[self.lead_b]["sla_status"], "No SLA")
-		s = ld.summary(str(self.today), str(self.today), workspace=f"{P} WS A")
+		s = ld.summary(str(self.since), str(self.today), workspace=f"{P} WS A")
 		self.assertEqual(s["sla"]["counts"]["Breached"], 1)
 		self.assertEqual([b["name"] for b in s["sla"]["breaches"]], [self.breached])
 
@@ -145,7 +147,7 @@ class TestAdsLeadsDashboard(FrappeTestCase):
 		self.assertEqual(set(rows), {self.breached, self.met, self.pending})
 		self._as(U_B)
 		self.assertEqual(set(self._feed()), {self.lead_b})
-		s = ld.summary(str(self.today), str(self.today))
+		s = ld.summary(str(self.since), str(self.today))
 		self.assertEqual({c["campaign"] for c in s["by_campaign"]}, {self.camp_b})
 
 	def test_excom_lead_visibility_applies(self):
@@ -154,7 +156,7 @@ class TestAdsLeadsDashboard(FrappeTestCase):
 		try:
 			self._as(U_A)
 			self.assertEqual(set(self._feed()), {self.breached}, "only the lead given to this user, as everywhere else in Excom")
-			s = ld.summary(str(self.today), str(self.today))
+			s = ld.summary(str(self.since), str(self.today))
 			row = next(c for c in s["by_campaign"] if c["campaign"] == self.camp_a)
 			self.assertEqual(row["verified_leads"], 1)
 		finally:
@@ -162,7 +164,7 @@ class TestAdsLeadsDashboard(FrappeTestCase):
 			frappe.db.commit()
 
 	def test_platform_and_verified_leads_side_by_side(self):
-		s = ld.summary(str(self.today), str(self.today), workspace=f"{P} WS A")
+		s = ld.summary(str(self.since), str(self.today), workspace=f"{P} WS A")
 		row = next(c for c in s["by_campaign"] if c["campaign"] == self.camp_a)
 		self.assertEqual(row["platform_leads"], 5)
 		self.assertEqual(row["verified_leads"], 3, "test lead excluded")
@@ -170,7 +172,7 @@ class TestAdsLeadsDashboard(FrappeTestCase):
 		self.assertAlmostEqual(row["cpl_verified"], 1000 / 3)
 		self.assertEqual(s["totals"]["verified_leads"], 3)
 		self.assertEqual(s["totals"]["test_leads_excluded"], 1)
-		v = ld.verified_leads_by_campaign([self.camp_a, self.camp_b], self.today, self.today)
+		v = ld.verified_leads_by_campaign([self.camp_a, self.camp_b], self.since, self.today)
 		self.assertEqual(v["counts"], {self.camp_a: 3, self.camp_b: 1})
 
 	def test_funnel_follows_erpnext_links_and_says_what_is_not_available(self):
@@ -189,5 +191,5 @@ class TestAdsLeadsDashboard(FrappeTestCase):
 
 	def test_no_ads_access_is_refused(self):
 		self._as(U_NONE)
-		self.assertRaises(frappe.PermissionError, ld.feed, str(self.today), str(self.today))
-		self.assertRaises(frappe.PermissionError, ld.summary, str(self.today), str(self.today))
+		self.assertRaises(frappe.PermissionError, ld.feed, str(self.since), str(self.today))
+		self.assertRaises(frappe.PermissionError, ld.summary, str(self.since), str(self.today))
