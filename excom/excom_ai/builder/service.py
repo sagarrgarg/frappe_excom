@@ -215,7 +215,7 @@ def suggest_recipe(keyword: str, agent_type: str = "Sales") -> dict:
 
 	if not ai_ready():
 		return {"ok": False, "message": _("No AI provider is set up, so unknown keywords cannot be proposed yet.")}
-	from ai_interface.services.chat import run
+	from excom.excom_ai.llm import run
 
 	result = run(
 		system=[{"text": "You turn a sales manager's keyword into one read-only ERPNext query over the allowed doctypes. "
@@ -224,7 +224,6 @@ def suggest_recipe(keyword: str, agent_type: str = "Sales") -> dict:
 			"cache": True}],
 		prompt=f"Agent type: {agent_type}\nKeyword: {keyword}\n\nAllowed doctypes and fields:\n{schema_summary()}",
 		output_schema=RECIPE_SCHEMA, calling_app="excom", action="suggest_recipe", effort="low",
-		budget_scope="Excom AI Builder",
 	)
 	d = result.data or {}
 	spec = {k: d.get(k) for k in ("doctype", "filters", "fields", "group_by", "order_by") if d.get(k)}

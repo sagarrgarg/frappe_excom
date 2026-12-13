@@ -66,13 +66,6 @@ class ExcomAIAgent(Document):
 	def on_trash(self):
 		service_user.disable(self)
 
-	@property
-	def budget_scope(self) -> str:
-		"""The scope ai_interface charges this agent's calls to."""
-		return f"Excom AI Agent:{self.name}"
-
-	def budget_caps(self) -> dict:
-		return {"daily": self.daily_ai_budget or 0, "monthly": self.monthly_ai_budget or 0, "action": "Block"}
 
 	# ------------------------------------------------------------ checks
 

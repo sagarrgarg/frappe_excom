@@ -402,13 +402,13 @@ class TestBuilder(FrappeTestCase):
 			with patch.object(brief, "ai_ready", return_value=False):
 				self.assertFalse(api.suggest_recipe("pool shops")["ok"], "no provider: says so")
 			with patch.object(brief, "ai_ready", return_value=True), \
-					patch("ai_interface.services.chat.run", return_value=SimpleNamespace(data=proposal)):
+					patch("excom.excom_ai.llm.run", return_value=SimpleNamespace(data=proposal)):
 				out = api.suggest_recipe("pool shops")
 			self.assertTrue(out["ok"])
 			self.assertEqual(out["count"], 1)
 			bad = dict(proposal, doctype="User")
 			with patch.object(brief, "ai_ready", return_value=True), \
-					patch("ai_interface.services.chat.run", return_value=SimpleNamespace(data=bad)):
+					patch("excom.excom_ai.llm.run", return_value=SimpleNamespace(data=bad)):
 				self.assertFalse(api.suggest_recipe("pool shops")["ok"], "an unsafe proposal is refused")
 			name = api.accept_recipe("pool shops", out["meaning"], frappe.as_json(out["spec"]))["name"]
 		finally:

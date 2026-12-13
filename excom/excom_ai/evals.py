@@ -1,15 +1,13 @@
 """Evaluation sets for the Sales pack (HLD-007 §13.4).
 
 "Excom Sales reply intents" is the golden set the responder's classification must keep passing
-before a prompt, model or effort change goes live (ai_interface `evals.gate`). It starts with the
+before a prompt, model or effort change goes live (`run_set`, run here since 2026-12-14; no eval doctypes). It starts with the
 replies Harvey processed that are on this machine (its local database keeps the text of 9; the
 other 32 of its 41 are in its mailbox and join in Phase 1I), and adds written cases so every
 intent and the markets' languages are covered. Each case states the intent a person would give it.
 """
 
 from __future__ import annotations
-
-import json
 
 import frappe
 
@@ -62,16 +60,29 @@ CASES = [
 ]
 
 
-def seed() -> None:
-	"""Create the set once (ai_interface installed); cases a person changed are kept."""
-	if "ai_interface" not in frappe.get_installed_apps() or not frappe.db.table_exists("AI Eval Set"):
-		return
-	if frappe.db.exists("AI Eval Set", SET):
-		return
-	doc = frappe.get_doc({
-		"doctype": "AI Eval Set", "eval_name": SET, "calling_app": "excom", "action": "classify_reply",
-		"target_type": "Callable", "target": "excom.excom_ai.responder.eval_classify", "pass_threshold": 90,
-		"cases": [{"case_name": name, "enabled": 1, "input": json.dumps({"text": text}, ensure_ascii=False),
-			"expected": json.dumps({"intent": intent})} for name, text, intent in CASES],
-	})
-	doc.insert(ignore_permissions=True)
+THRESHOLD = 90  # percent of cases that must come out right
+
+
+def run_set(model: str | None = None, effort: str | None = None) -> frappe._dict:
+	"""Every case through the responder's classification with this model and effort (blank: what it uses now).
+	Returns score (percent right), passes (score >= THRESHOLD), cost (USD, the model calls it made) and the misses."""
+	from excom.excom_ai.monitor import _trial
+	from excom.excom_ai.responder import eval_classify
+
+	right, misses, meter = 0, [], []
+	frappe.flags.excom_llm_meter = meter
+	try:
+		with _trial(model, effort):
+			for name, text, intent in CASES:
+				try:
+					got = (eval_classify({"text": text}) or {}).get("intent")
+				except Exception as e:
+					got = f"error: {e!s}"[:200]
+				if got == intent:
+					right += 1
+				else:
+					misses.append({"case": name, "expected": intent, "got": got})
+	finally:
+		frappe.flags.excom_llm_meter = None
+	score = round(100.0 * right / len(CASES), 1)
+	return frappe._dict(score=score, passes=score >= THRESHOLD, cost=round(sum(meter), 6), misses=misses)

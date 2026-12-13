@@ -33,11 +33,7 @@ def seed():
 	from excom.excom_ai.doctype.excom_ai_task.excom_ai_task import ensure_open_key
 
 	ensure_open_key()
-	from excom.excom_ai import evals
-
-	evals.seed()
 	schema.apply()
-	_sync_retention()
 	_snapshot_playbooks()
 	_template_defaults()
 
@@ -167,12 +163,6 @@ def _builder():
 			"agent_types": ", ".join(r["packs"]), "section": r["title"], "handler": handler,
 			"privacy": {"names": "Names allowed", "none": "Aggregates only"}.get(r["privacy"], "Aggregates only"),
 			"enabled": 1}).insert(ignore_permissions=True)
-
-
-def _sync_retention():
-	from excom.excom_ai.doctype.excom_ai_settings.excom_ai_settings import _sync_ai_interface_policy
-
-	_sync_ai_interface_policy(frappe.db.get_single_value("Excom AI Settings", "prompt_retention_days") or 0)
 
 
 def _signals():

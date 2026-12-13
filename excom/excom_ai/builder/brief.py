@@ -3,7 +3,7 @@
 
 The draft is built from the type, the keywords and the knowledge pack, so every line can name its
 source ("from 6 export invoices, last 12 months"). A line with no ERP source says "AI suggestion,
-please check". When ai_interface has a provider, the model rewrites the wording from the same
+please check". When Frappe Flow has a model, the model rewrites the wording from the same
 facts (as the person building the agent, under the budget scope "Excom AI Builder"); without
 one, the deterministic draft stands, so the builder works on any site.
 
@@ -182,9 +182,10 @@ BRIEF_SCHEMA = {
 
 
 def ai_ready() -> bool:
-	if "ai_interface" not in frappe.get_installed_apps():
-		return False
-	return bool(frappe.db.get_single_value("AI Settings", "default_model"))
+	"""A model is there to call: Frappe Flow with an enabled Flow Model (excom.excom_ai.llm)."""
+	from excom.excom_ai.llm import ready
+
+	return ready()
 
 
 def ai_polish(d: dict, knowledge_md: str, keywords: str) -> dict:
@@ -192,7 +193,7 @@ def ai_polish(d: dict, knowledge_md: str, keywords: str) -> dict:
 	model changed keeps its source and gains 'AI wording'. Any failure keeps the draft."""
 	if not ai_ready():
 		return d
-	from ai_interface.services.chat import run
+	from excom.excom_ai.llm import run
 
 	from excom.excom_ai.engine.prompts import GLOBAL_RULES
 
@@ -204,7 +205,6 @@ def ai_polish(d: dict, knowledge_md: str, keywords: str) -> dict:
 			prompt=f"Keywords: {keywords}\n\nWhat the ERP shows:\n{knowledge_md[:12000]}\n\nThe draft to improve:\n"
 				+ frappe.as_json({k: d["fields"].get(k) for k in BRIEF_SCHEMA["properties"]}),
 			output_schema=BRIEF_SCHEMA, calling_app="excom", action="draft_brief", effort="medium",
-			budget_scope="Excom AI Builder",
 		)
 		for k, v in (result.data or {}).items():
 			if v and v != d["fields"].get(k):

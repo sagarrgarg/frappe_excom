@@ -136,10 +136,10 @@ def _cleanup_once():
 		frappe.delete_doc("Excom Team", TEAM, force=True, ignore_permissions=True)
 	purge_users(*PEOPLE)
 	_delete("Comment", {"reference_doctype": "User", "reference_name": ["in", list(PEOPLE)]})  # "shared with"
-	if "ai_interface" in frappe.get_installed_apps():
-		for dt, name in (("AI Provider", PROVIDER), ("AI Provider Type", PTYPE)):
-			if frappe.db.exists(dt, name):
-				frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+	if frappe.db.exists("DocType", "Flow Model"):
+		from excom.excom_ai.tests.ai_fixtures import drop_provider
+
+		drop_provider(PROVIDER)
 	frappe.db.commit()
 
 
@@ -162,10 +162,10 @@ class TestCompliancePack(FrappeTestCase):
 		# The Compliance type's rules exist after a migrate; created here when this site has not had one.
 		cls.seeded = [r[0] for r in compliance.RULES if not frappe.db.exists("Excom AI Readiness Rule", r[0])]
 		compliance.seed()
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}],
 				api_base_url="main")
 		frappe.db.commit()
@@ -209,8 +209,8 @@ class TestCompliancePack(FrappeTestCase):
 		return frappe.get_doc("Excom AI Agent", a.name)
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []
@@ -427,9 +427,9 @@ class TestCompliancePack(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Excom AI Proposal", {"agent": a.name}))
 
 	def test_regulatory_watch_summarises_notices_for_a_person_to_verify(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
-		from ai_interface.tests.test_chat import ScriptedAdapter
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter
 
 		a = self.agent()
 		calls = []

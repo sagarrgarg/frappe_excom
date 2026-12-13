@@ -1,5 +1,5 @@
 """Excom AI Phase 1D: the Writer, the code checks, the AI checker, Needs you and the Shadow
-comparison (HLD-007 §10.2, §12.5, §15). The model is ai_interface's scripted adapter."""
+comparison (HLD-007 §10.2, §12.5, §15). The model is a scripted adapter (tests/ai_fixtures)."""
 
 import json
 from unittest.mock import patch
@@ -58,10 +58,10 @@ def _cleanup():
 	frappe.db.delete("Excom AI Postal Address", {"address": ["like", "QA Wri%"]})
 	frappe.db.delete("Notification Log", {"for_user": ["in", [OWNER, BACKUP]]})
 	purge_users(OWNER, BACKUP, OUTSIDER)
-	if "ai_interface" in frappe.get_installed_apps():
-		for dt, name in (("AI Provider", PROVIDER), ("AI Provider Type", PTYPE)):
-			if frappe.db.exists(dt, name):
-				frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+	if frappe.db.exists("DocType", "Flow Model"):
+		from excom.excom_ai.tests.ai_fixtures import drop_provider
+
+		drop_provider(PROVIDER)
 	frappe.db.commit()
 
 
@@ -83,10 +83,10 @@ class TestWriter(FrappeTestCase):
 		s = frappe.get_single("Excom AI Settings")
 		s.append("postal_addresses", {"company": cls.company, "address": "QA Wri Plot 1, Delhi, India"})
 		s.save(ignore_permissions=True)
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}], api_base_url="main")
 		frappe.db.commit()
 
@@ -126,8 +126,8 @@ class TestWriter(FrappeTestCase):
 		return enr
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(a if isinstance(a, str) else json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []
@@ -189,8 +189,8 @@ class TestWriter(FrappeTestCase):
 	# ---- the writer
 
 	def test_a_sequence_is_written_checked_and_proposed(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		a = self.agent()
 		enr = self.buyer(a)
 		seq = {"language": "es", "emails": [{"step": 1, "subject": ES_1[0], "body": ES_1[1]},

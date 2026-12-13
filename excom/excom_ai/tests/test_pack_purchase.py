@@ -1,7 +1,7 @@
 """Excom AI Phase 2C: the Purchase pack (HLD-007 §8.3). Done when an RFQ is drafted, sent, and its
 replies parsed into Supplier Quotation drafts; also PO chasers, comparison with price history,
-supplier discovery, readiness and the builder's recipes. The model is ai_interface's scripted
-adapter; sending, the mailbox and vision are patched, so nothing leaves the machine."""
+supplier discovery, readiness and the builder's recipes. The model is a scripted adapter (tests/ai_fixtures);
+sending, the mailbox and Frappe Flow's file reader are patched, so nothing leaves the machine."""
 
 import json
 from types import SimpleNamespace
@@ -156,10 +156,10 @@ def _cleanup_once(rules: list | None = None):
 	frappe.db.delete("Notification Log", {"for_user": ["in", [OWNER, BACKUP]]})
 	frappe.db.delete("ToDo", {"allocated_to": ["in", [OWNER, BACKUP]]})
 	purge_users(OWNER, BACKUP)
-	if "ai_interface" in frappe.get_installed_apps():
-		for dt, name in (("AI Provider", PROVIDER), ("AI Provider Type", PTYPE)):
-			if frappe.db.exists(dt, name):
-				frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+	if frappe.db.exists("DocType", "Flow Model"):
+		from excom.excom_ai.tests.ai_fixtures import drop_provider
+
+		drop_provider(PROVIDER)
 	frappe.db.commit()
 
 
@@ -258,10 +258,10 @@ class TestPurchasePack(FrappeTestCase):
 		if cls.mpc:
 			frappe.get_doc({"doctype": "Cost Valuation Rule", "rule_for": "Item", "item_code": "QA-PUR-BLUE", "expected_rate": 85,
 				"allowed_variance_pct": 5, "enabled": 1}).insert(ignore_permissions=True)
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}], api_base_url="main")
 		if not frappe.db.exists("Custom DocPerm", {"parent": "Account", "role": "Excom AI Purchase"}):
 			perm = frappe.get_doc({"doctype": "Custom DocPerm", "parent": "Account", "parenttype": "DocType",
@@ -309,8 +309,8 @@ class TestPurchasePack(FrappeTestCase):
 		return po.name
 
 	def setUp(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("Excom AI Settings", "enabled", 1)
 		self.addCleanup(frappe.db.set_single_value, "Excom AI Settings", "enabled", 0)
@@ -331,8 +331,8 @@ class TestPurchasePack(FrappeTestCase):
 		return frappe.get_doc("Excom AI Agent", a.name)
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []
@@ -584,12 +584,12 @@ class TestPurchasePack(FrappeTestCase):
 				{"line_id": "", "supplier_text": "Mystery shade 7", "rate": 55, "min_qty": 0, "uom": "kg", "lead_time_days": 0,
 					"unclear": True, "why": "not one of the items asked for"}]}
 		with patch("excom.excom.channels.email.providers.get", return_value=mailbox), \
-				patch("ai_interface.services.vision.extract", return_value=PDF_TEXT) as vision:
+				patch("frappe.flow.knowledge.extract.extract_file", return_value=PDF_TEXT) as vision:
 			out = self.run_now(tasks.add(a.name, "inbound", thread=threads[self.colours], params={"message": msg, "channel": "email"}),
 				extracted)
 		self.assertIn("2 lines, 1 unclear", out)
 		vision.assert_called_once()
-		from ai_interface.tests.test_chat import ScriptedAdapter
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter
 
 		seen = json.dumps(ScriptedAdapter.seen[-1][1])
 		self.assertIn("Unit price", seen, "the PDF's text reached the model")

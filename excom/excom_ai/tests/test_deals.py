@@ -87,10 +87,10 @@ def _cleanup():
 	if frappe.db.exists("Excom Team", TEAM):
 		frappe.delete_doc("Excom Team", TEAM, force=True, ignore_permissions=True)
 	purge_users(OWNER, BACKUP)
-	if "ai_interface" in frappe.get_installed_apps():
-		for dt, name in (("AI Provider", PROVIDER), ("AI Provider Type", PTYPE)):
-			if frappe.db.exists(dt, name):
-				frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+	if frappe.db.exists("DocType", "Flow Model"):
+		from excom.excom_ai.tests.ai_fixtures import drop_provider
+
+		drop_provider(PROVIDER)
 	frappe.db.commit()
 
 
@@ -123,10 +123,10 @@ class TestDeals(FrappeTestCase):
 				ignore_permissions=True)
 		frappe.get_doc({"doctype": "Currency Exchange", "date": nowdate(), "from_currency": "USD", "to_currency": "INR",
 			"exchange_rate": 83.33, "for_selling": 1}).insert(ignore_permissions=True)
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}], api_base_url="main")
 		frappe.db.commit()
 
@@ -139,8 +139,8 @@ class TestDeals(FrappeTestCase):
 		super().tearDownClass()
 
 	def setUp(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("Excom AI Settings", "enabled", 1)
 		self.addCleanup(frappe.db.set_single_value, "Excom AI Settings", "enabled", 0)
@@ -184,8 +184,8 @@ class TestDeals(FrappeTestCase):
 		return frappe._dict(lead=lead.name, thread=thread, message=msg.name, email=email)
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []

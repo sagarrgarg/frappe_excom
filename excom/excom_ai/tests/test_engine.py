@@ -1,7 +1,7 @@
 """Excom AI engine, Phase 0.3 (HLD-007 §10, §12): the tick, the runner, proposals, ownership.
 
 Done when an "echo" agent runs end to end in Shadow with a proposal, usage and audit rows. The model
-is ai_interface's scripted adapter registered as a real provider, so routing, budgets, logging and
+is a scripted adapter (tests/ai_fixtures) in place of LiteLLM, on a real Flow Model, so routing and
 cost run for real and nothing touches the network. Background jobs are not started: dispatch is
 checked for what it would enqueue, and the runner is then called directly, as the worker would.
 """
@@ -28,14 +28,12 @@ SETTINGS = ("enabled", "tasks_per_tick", "max_task_attempts", "hold_after_failur
 
 
 def _ai_ready() -> bool:
-	return "ai_interface" in frappe.get_installed_apps()
+	return frappe.db.exists("DocType", "Flow Model")
 
 
 def _cleanup():
 	frappe.set_user("Administrator")
 	agents = frappe.get_all("Excom AI Agent", {"agent_name": ["like", "QA Eng%"]}, pluck="name")
-	if _ai_ready():
-		frappe.db.delete("AI Call Log", {"budget_scope": ["in", [f"Excom AI Agent:{a}" for a in agents] or ["-"]]})
 	for dt in ("Excom AI Proposal", "Excom AI Task", "Excom AI Enrollment", "Excom AI Sequence", "Excom AI Feedback"):
 		frappe.db.delete(dt, {"agent": ["in", agents or ["-"]]})
 	frappe.db.delete("Comment", {"reference_doctype": "Excom AI Agent", "reference_name": ["in", agents or ["-"]]})
@@ -51,9 +49,9 @@ def _cleanup():
 	frappe.db.delete("Notification Log", {"for_user": ["in", [OWNER, BACKUP, OUTSIDER]]})
 	purge_users(OWNER, BACKUP, OUTSIDER)
 	if _ai_ready():
-		for dt, name in (("AI Provider", PROVIDER), ("AI Provider Type", PTYPE)):
-			if frappe.db.exists(dt, name):
-				frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+		from excom.excom_ai.tests.ai_fixtures import drop_provider
+
+		drop_provider(PROVIDER)
 	frappe.db.commit()
 
 
@@ -71,9 +69,9 @@ class TestEngine(FrappeTestCase):
 		frappe.get_doc({"doctype": "Excom Team", "team_name": TEAM, "members": [
 			{"user": OWNER, "role": "Manager"}, {"user": BACKUP, "role": "Member"}]}).insert(ignore_permissions=True)
 		if _ai_ready():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}],
 				api_base_url="main")
 		frappe.db.commit()
@@ -120,8 +118,8 @@ class TestEngine(FrappeTestCase):
 		return frappe.get_doc("Excom AI Agent", doc.name)
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(a) for a in answers]}
 		ScriptedAdapter.seen = []
@@ -144,8 +142,8 @@ class TestEngine(FrappeTestCase):
 
 	def test_echo_runs_end_to_end_in_shadow(self):
 		if not _ai_ready():
-			self.skipTest("ai_interface is not installed")
-		from ai_interface.tests.test_chat import ScriptedAdapter
+			self.skipTest("Frappe Flow is not on this site")
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter
 
 		a = self.agent()
 		frappe.set_user(OWNER)
@@ -159,11 +157,9 @@ class TestEngine(FrappeTestCase):
 
 		task = frappe.get_doc("Excom AI Task", task_name)
 		self.assertEqual(task.status, "Done", task.error)
-		self.assertTrue(task.ai_log and task.prompt_versions and task.effort == "low")
-		log = frappe.get_doc("AI Call Log", task.ai_log)
-		self.assertEqual((log.calling_app, log.budget_scope, log.reference_doctype, log.reference_name, log.user),
-			("excom", f"Excom AI Agent:{a.name}", "Excom AI Task", task.name, a.service_user))
-		self.assertGreater(log.base_cost, 0)
+		self.assertTrue(task.prompt_versions and task.effort == "low")
+		self.assertEqual(task.model, PROVIDER, "the Flow Model that answered")
+		self.assertGreater(task.ai_cost, 0, "LiteLLM's price of the call, on the task")
 		self.assertIn("never deny being an AI", request.system[0]["text"])
 		self.assertIn("Sell water guns", request.system[1]["text"])
 		self.assertTrue(all(b.get("cache") for b in request.system))
@@ -176,7 +172,7 @@ class TestEngine(FrappeTestCase):
 
 	def test_review_then_done_as_the_agents_own_user(self):
 		if not _ai_ready():
-			self.skipTest("ai_interface is not installed")
+			self.skipTest("Frappe Flow is not on this site")
 		a = self.agent("QA Eng Review", status="Live", policies={"todo_note": ("Review", {})})
 		task = self.run_echo(a)
 		p = frappe.get_doc("Excom AI Proposal", {"task": task.name})
@@ -197,7 +193,7 @@ class TestEngine(FrappeTestCase):
 
 	def test_auto_is_sampled_and_a_bad_sample_goes_back_to_review(self):
 		if not _ai_ready():
-			self.skipTest("ai_interface is not installed")
+			self.skipTest("Frappe Flow is not on this site")
 		a = self.agent("QA Eng Auto", status="Live", policies={"todo_note": ("Auto", {"sample_percent": 100, "daily_cap": 1})})
 		task = self.run_echo(a)
 		p = frappe.get_doc("Excom AI Proposal", {"task": task.name})
@@ -435,24 +431,6 @@ class TestEngine(FrappeTestCase):
 		with patch.object(frappe.db, "sql", side_effect=sql), patch("frappe.enqueue"):
 			self.assertEqual(orchestrator.dispatch(agents=[a.name]), [])
 		self.assertEqual(frappe.db.get_value("Excom AI Task", t, "status"), "Queued")
-
-	def test_a_budget_refusal_is_not_a_failure(self):
-		if not _ai_ready():
-			self.skipTest("ai_interface is not installed")
-		from ai_interface.services.budget import BudgetExceeded
-
-		a = self.agent("QA Eng Budget")
-
-		def broke(task, agent):
-			raise BudgetExceeded("spent")
-
-		registry.TASK_KINDS["qa_fail"] = registry.TaskKind("qa_fail", broke)
-		t = tasks.add(a.name, "qa_fail")
-		frappe.db.set_value("Excom AI Task", t, "status", "Running")
-		frappe.db.commit()
-		runner.run_task(t)
-		self.assertEqual(frappe.db.get_value("Excom AI Task", t, ["status", "attempts"]), ("Queued", 0))
-		self.assertEqual(frappe.db.get_value("Excom AI Agent", a.name, "consecutive_failures"), 0)
 
 	def test_queue_wait_is_not_stale(self):
 		a = self.agent("QA Eng Wait")

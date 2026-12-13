@@ -52,8 +52,7 @@
   "cb_engine",
   "hold_after_failures",
   "owner_quiet_days",
-  "sb_retention",
-  "prompt_retention_days"
+  "sb_retention"
  ],
  "fields": [
   {
@@ -65,10 +64,11 @@
   },
   {
    "fieldname": "default_model",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
    "label": "Default Model",
    "default": "claude-opus-5-5",
-   "description": "Passed to ai_interface only when an agent's task names no model; routing rules in AI Settings still apply."
+   "description": "The Frappe Flow model excom's AI uses when an agent names none. Blank: Flow's Assistant model, else the first enabled Flow Model.",
+   "options": "Flow Model"
   },
   {
    "fieldname": "cb1",
@@ -78,7 +78,7 @@
    "fieldname": "daily_budget_total",
    "fieldtype": "Currency",
    "label": "Daily AI Budget (all agents)",
-   "description": "In AI Settings' base currency. 0 = no cap of its own."
+   "description": "In USD (LiteLLM's price). 0 = no cap."
   },
   {
    "fieldname": "review_sample_percent",
@@ -341,18 +341,11 @@
    "fieldname": "sb_retention",
    "fieldtype": "Section Break",
    "label": "Retention"
-  },
-  {
-   "fieldname": "prompt_retention_days",
-   "fieldtype": "Int",
-   "label": "Keep Prompts (days)",
-   "default": "30",
-   "description": "Applied to excom's AI Call Logs through ai_interface's per-app policy."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-14 12:00:00",
+ "modified": "2026-12-14 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Excom AI",
  "name": "Excom AI Settings",

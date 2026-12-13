@@ -1,6 +1,6 @@
 """Excom AI Phase 1F: the responder (HLD-007 §11, Appendix A). Rules before the model, routing by
 intent, interested buyers into Opportunities, replies proposed and sent on their conversation,
-new enquiries qualified, and the reply-intents eval set. The model is ai_interface's scripted adapter."""
+new enquiries qualified, and the reply-intents eval set. The model is a scripted adapter (tests/ai_fixtures)."""
 
 import json
 from unittest.mock import patch
@@ -54,10 +54,10 @@ def _cleanup():
 		frappe.delete_doc("Excom Team", TEAM, force=True, ignore_permissions=True)
 	frappe.db.delete("Notification Log", {"for_user": ["in", [OWNER, BACKUP]]})
 	purge_users(OWNER, BACKUP)
-	if "ai_interface" in frappe.get_installed_apps():
-		for dt, name in (("AI Provider", PROVIDER), ("AI Provider Type", PTYPE)):
-			if frappe.db.exists(dt, name):
-				frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+	if frappe.db.exists("DocType", "Flow Model"):
+		from excom.excom_ai.tests.ai_fixtures import drop_provider
+
+		drop_provider(PROVIDER)
 	frappe.db.commit()
 
 
@@ -75,10 +75,10 @@ class TestResponder(FrappeTestCase):
 			{"user": OWNER, "role": "Manager"}, {"user": BACKUP, "role": "Member"}]}).insert(ignore_permissions=True)
 		cls.box = frappe.get_doc({"doctype": "Excom Channel Account", "account_name": BOX, "channel": "email", "status": "Active",
 			"email_address": "export@qa-rsp-ours.example"}).insert(ignore_permissions=True)
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}], api_base_url="main")
 		frappe.db.commit()
 
@@ -88,8 +88,8 @@ class TestResponder(FrappeTestCase):
 		super().tearDownClass()
 
 	def setUp(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		frappe.set_user("Administrator")
 		frappe.db.set_single_value("Excom AI Settings", "enabled", 1)
 		self.addCleanup(frappe.db.set_single_value, "Excom AI Settings", "enabled", 0)
@@ -123,8 +123,8 @@ class TestResponder(FrappeTestCase):
 		return frappe._dict(lead=lead.name, identity=identity, thread=thread, message=msg.name)
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []
@@ -259,11 +259,12 @@ class TestResponder(FrappeTestCase):
 	def test_the_reply_intents_eval_set(self):
 		from excom.excom_ai import evals
 
-		evals.seed()
-		es = frappe.get_doc("AI Eval Set", evals.SET)
-		self.assertGreaterEqual(len(es.cases), 25)
-		self.assertEqual(es.target, "excom.excom_ai.responder.eval_classify")
-		from ai_interface.services.evals import check_target
-
-		check_target(es.target)  # declared in excom's hooks
+		self.assertGreaterEqual(len(evals.CASES), 25)
+		self.assertEqual(len({c[0] for c in evals.CASES}), len(evals.CASES), "case names are unique")
+		# run_set scores every case through the responder's classification (rules first, then the model)
+		with patch.object(responder, "eval_classify", side_effect=lambda inp: {"intent": "ooo"}):
+			r = evals.run_set()
+		self.assertEqual(r.score, round(100.0 * sum(c[2] == "ooo" for c in evals.CASES) / len(evals.CASES), 1))
+		self.assertFalse(r.passes)
+		self.assertTrue(r.misses)
 		self.assertEqual(responder.eval_classify({"text": "STOP"}), {"intent": "unsubscribe"})

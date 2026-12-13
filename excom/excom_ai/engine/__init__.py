@@ -5,7 +5,7 @@
       ├─ planners (per pack)        add tasks for subjects that need work
       └─ dispatch                   start due tasks, taking turns between agents, within limits
     runner.run_task(task)  as the agent's own user: gates, the kind's handler, retries, holds
-      └─ runner.ai(...)      every AI call, through ai_interface, charged to the agent's budget
+      └─ runner.ai(...)      every AI call, through excom_ai.llm on Frappe Flow's models; cost on the task
     proposals.propose(...)  Off / Shadow / Review / Auto under the agent's policy and ceilings
       └─ proposals.execute()  the action's executor, as the agent's user, once
 

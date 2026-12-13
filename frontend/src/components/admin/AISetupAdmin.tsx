@@ -222,8 +222,8 @@ function ProviderExtras({ isSystemManager, onChanged }: { isSystemManager: boole
   if (!isSystemManager) {
     return (
       <div className="flex items-start gap-2 flex-wrap min-w-0">
-        <p className="text-xs text-ink-2 flex-1 min-w-[200px]">Only a System Manager can change the AI provider (it serves every app). Ask one, or open it in Desk.</p>
-        <DeskLink href="/app/ai-settings" label="AI Settings" />
+        <p className="text-xs text-ink-2 flex-1 min-w-[200px]">Only a System Manager can change the AI model (Frappe Flow serves every app). Ask one, or open it in Desk.</p>
+        <DeskLink href="/app/flow-provider" label="Flow Providers" />
       </div>
     );
   }

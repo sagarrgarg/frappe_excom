@@ -14,7 +14,6 @@
   "description",
   "sb_defaults",
   "default_policies",
-  "brief_prompt",
   "default_kpis"
  ],
  "fields": [
@@ -72,13 +71,6 @@
    "options": "Excom AI Policy"
   },
   {
-   "fieldname": "brief_prompt",
-   "fieldtype": "Link",
-   "label": "Brief Prompt",
-   "options": "AI Prompt Template",
-   "description": "The ai_interface template that drafts an agent's brief from keywords and ERP facts."
-  },
-  {
    "fieldname": "default_kpis",
    "fieldtype": "Small Text",
    "label": "Suggested Targets"
@@ -86,7 +78,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-10 10:00:00.000000",
+ "modified": "2026-12-14 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Excom AI",
  "name": "Excom AI Agent Type",

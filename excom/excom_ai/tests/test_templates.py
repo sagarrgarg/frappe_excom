@@ -77,10 +77,10 @@ class TestTemplateSteward(FrappeTestCase):
 			cls.lines.append(frappe.get_doc({"doctype": "Excom Channel Account", "account_name": line, "channel": "whatsapp",
 				"status": "Active", "wa_phone_id": f"P{i}", "wa_business_id": waba, "wa_version": "v26.0",
 				"wa_token": "qa-token-000"}).insert(ignore_permissions=True).name)
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}],
 				api_base_url="main")
 		frappe.db.commit()
@@ -125,8 +125,8 @@ class TestTemplateSteward(FrappeTestCase):
 		return frappe.get_doc("Excom AI Agent", a.name)
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []
@@ -203,8 +203,8 @@ class TestTemplateSteward(FrappeTestCase):
 	# ---- drafting and submission
 
 	def test_a_need_becomes_a_template_on_meta(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		a = self.agent(0)
 		n = templates.need(a, "accounts.payment_reminder", "WhatsApp", "en", self.lines[0])
 		posts = []
@@ -220,8 +220,8 @@ class TestTemplateSteward(FrappeTestCase):
 		self.assertTrue(frappe.db.exists("Notification Log", {"for_user": OWNER, "document_name": n}), "the owner is told")
 
 	def test_meta_refusing_fails_the_need_not_the_agent(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		a = self.agent(0)
 		n = templates.need(a, "accounts.statement_ready", "WhatsApp", "en", self.lines[0])
 
@@ -239,8 +239,8 @@ class TestTemplateSteward(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("WhatsApp Templates", {"xai_need": n}))
 
 	def test_a_bad_draft_is_rewritten_once_then_fails(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		a = self.agent(0)
 		n = templates.need(a, "accounts.payment_reminder", "WhatsApp", "en", self.lines[0])
 		bad = dict(GOOD, body="{{1}} pay $50 now")
@@ -365,8 +365,8 @@ class TestTemplateSteward(FrappeTestCase):
 	# ---- email templates: a person approves
 
 	def test_an_email_template_waits_for_a_person(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		from excom.excom_ai import needs_you
 
 		a = self.agent(0)

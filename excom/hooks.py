@@ -485,8 +485,6 @@ excom_enquiry_handlers = [
 	"excom.excom_ai.responder.on_enquiry",
 ]
 
-# Callables ai_interface eval sets may run (ai_interface services/evals.py)
-ai_eval_targets = ["excom.excom_ai.responder.eval_classify"]
 
 # Delivery reports (channels/email/bounces.py): features that act when an email we sent did not arrive.
 excom_bounce_handlers = [

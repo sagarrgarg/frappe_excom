@@ -2,7 +2,7 @@
 customer 90+ days overdue, writes to the billing contact only with amounts from the ledger, and stops
 on payment and on a dispute; promises are recorded, followed up and a broken one moves the ladder
 on; payment matches are suggestions that never post; the MSME list reaches finance weekly; the
-Accounts readiness rules. The model is ai_interface's scripted adapter.
+Accounts readiness rules. The model is a scripted adapter (tests/ai_fixtures).
 
 Invoices are fixtures written straight to the table (submitted, with an outstanding amount), so no
 accounting setup or ledger entry is needed and nothing is posted.
@@ -110,10 +110,10 @@ def _cleanup():
 		frappe.delete_doc("Excom Team", TEAM, force=True, ignore_permissions=True)
 	frappe.db.delete("Notification Log", {"for_user": ["in", [OWNER, BACKUP, FINANCE]]})
 	purge_users(OWNER, BACKUP, FINANCE)
-	if "ai_interface" in frappe.get_installed_apps():
-		for dt, name in (("AI Provider", PROVIDER), ("AI Provider Type", PTYPE)):
-			if frappe.db.exists(dt, name):
-				frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+	if frappe.db.exists("DocType", "Flow Model"):
+		from excom.excom_ai.tests.ai_fixtures import drop_provider
+
+		drop_provider(PROVIDER)
 	frappe.db.commit()
 
 
@@ -190,10 +190,10 @@ class TestAccountsPack(FrappeTestCase):
 				"company": cls.company, "posting_date": add_days(nowdate(), -age), "bill_date": add_days(nowdate(), -age),
 				"bill_no": f"BILL-{age}", "due_date": add_days(nowdate(), -age + 30), "currency": "INR", "conversion_rate": 1,
 				"grand_total": 10000, "base_grand_total": 10000, "outstanding_amount": 10000})
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}],
 				api_base_url="main")
 		cls.rules_before = set(frappe.get_all("Excom AI Readiness Rule", {"rule_key": ["like", "accounts.%"]}, pluck="name"))
@@ -212,8 +212,8 @@ class TestAccountsPack(FrappeTestCase):
 		super().tearDownClass()
 
 	def setUp(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		frappe.set_user("Administrator")
 		_switch(1)
 		self.addCleanup(_switch, 0)
@@ -269,8 +269,8 @@ class TestAccountsPack(FrappeTestCase):
 		return out
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []

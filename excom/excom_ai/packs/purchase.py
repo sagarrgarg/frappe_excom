@@ -8,7 +8,7 @@ supplier discovery, every message to a supplier under Review.
     rfq_follow_up       one reminder when a supplier has not answered for FOLLOW_UP_DAYS; for a supplier
                         with no email (asked by a person) a WhatsApp reminder from an approved template.
     respond (inbound)   a supplier answered on the RFQ conversation: the email and its PDF, XLSX or
-                        CSV attachments (PDFs through ai_interface vision) are read, the offer is
+                        CSV attachments (PDFs and images through Frappe Flow's reader: text layer, OCR) are read, the offer is
                         extracted under a strict schema and mapped to the RFQ's lines, and a draft
                         Supplier Quotation is proposed (create_supplier_quotation). A line the model or
                         the mapping is not sure of is listed for a person and left out, never guessed;
@@ -147,9 +147,6 @@ QUOTE_SCHEMA = {
 	"required": ["is_quotation", "currency", "valid_till", "payment_terms", "lead_time_days", "notes", "prices_include", "lines"],
 	"additionalProperties": False,
 }
-VISION_PROMPT = ("Transcribe this supplier's quotation as plain text. Keep every table row on one line with its "
-	"columns separated by ' | ': item, description, quantity, unit, unit price, currency, amount. Also copy any "
-	"quantity breaks, lead time, validity, payment terms and notes. Do not summarise or compute anything.")
 PO_REPLY_SCHEMA = {
 	"type": "object",
 	"properties": {"summary": {"type": "string"}, "dispatch_date": {"type": "string"}},
@@ -999,7 +996,7 @@ def _xlsx_text(data: bytes, max_rows: int = 300) -> str:
 
 def attachment_texts(task, agent, read, rfq: str) -> list[tuple[str, str]]:
 	"""(filename, text) for each readable attachment: spreadsheets and CSV by code, PDFs and images by
-	ai_interface vision. A PDF or image is kept on the RFQ as a private file, for the person who checks."""
+	Frappe Flow's reader (text layer, OCR for scans). A PDF or image is kept on the RFQ as a private file, for the person who checks."""
 	from excom.excom.channels.email import providers as P
 
 	out = []
@@ -1024,18 +1021,14 @@ def attachment_texts(task, agent, read, rfq: str) -> list[tuple[str, str]]:
 			elif kind == "csv":
 				text = data.decode("utf-8", "replace")
 			else:
-				from ai_interface.services import vision
+				# Frappe Flow's reader (2026-12-14): a PDF's text layer, OCR for scanned pages and images; no model call
+				from frappe.flow.knowledge.extract import extract_file
 
 				f = frappe.get_doc({"doctype": "File", "file_name": name, "is_private": 1, "content": data,
 					"attached_to_doctype": "Request for Quotation", "attached_to_name": rfq}).insert(ignore_permissions=True)
-				text = vision.extract(f.file_url, VISION_PROMPT, sync=True, calling_app="excom", reference_doctype="Excom AI Task",
-					reference_name=task.name, action="read_quotation", user=agent.service_user,
-					budget_scope=f"Excom AI Agent:{agent.name}",
-					budget_caps={"daily": flt(agent.daily_ai_budget), "monthly": flt(agent.monthly_ai_budget), "action": "Block"})
+				text = extract_file(f)
 			out.append((name, (text or "")[:12000]))
-		except Exception as e:
-			if runner._budget_refusal(e):
-				raise
+		except Exception:
 			frappe.log_error(title=f"Excom AI: could not read the attachment {name}", message=frappe.get_traceback())
 			out.append((name, _("(could not be read)")))
 	return out

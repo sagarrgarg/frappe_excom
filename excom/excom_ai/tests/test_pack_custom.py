@@ -79,10 +79,10 @@ class TestCustomPack(FrappeTestCase):
 			"fields": ["name", "customer_name"], "filters": [["customer_name", "like", "QA Custom Buyer%"]]}, "Custom")
 		cls.box = frappe.get_doc({"doctype": "Excom Channel Account", "account_name": BOX, "channel": "email",
 			"status": "Active", "email_address": "desk@qa-custom-ours.example"}).insert(ignore_permissions=True)
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}],
 				api_base_url="main")
 		frappe.db.commit()
@@ -126,8 +126,8 @@ class TestCustomPack(FrappeTestCase):
 		return row.outcome
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []
@@ -231,8 +231,8 @@ class TestCustomPack(FrappeTestCase):
 	# ---- draft and answer (a scripted model)
 
 	def test_a_draft_on_request(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		from excom.excom_ai import api as agent_api
 
 		a = self.shadow(self.build())
@@ -327,8 +327,8 @@ class TestCustomPack(FrappeTestCase):
 			self.assertEqual(len(brief.generic_draft(ctx, [], "accounts", "P")["channels"]), 2, "other types unchanged")
 
 	def test_answers_from_the_playbook_or_hands_over(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		from excom.excom.services.thread_service import upsert_thread
 
 		a = self.build(abilities="answer")

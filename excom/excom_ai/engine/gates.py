@@ -85,23 +85,21 @@ def quiet_until(proposal):
 	return get_datetime(day)
 
 
-def spent_today(scope: str | None = None) -> float:
-	"""AI spend today in base currency: one agent's scope, or every excom call."""
-	if not frappe.db.table_exists("AI Call Log"):
-		return 0.0
-	cond, params = ("budget_scope = %(scope)s", {"scope": scope}) if scope else ("calling_app = 'excom'", {})
+def spent_today(agent: str | None = None) -> float:
+	"""AI spend today (USD, LiteLLM's price): one agent's tasks, or every agent's. From Excom AI Task.ai_cost, which
+	the runner adds to after every model call (excom.excom_ai.llm)."""
 	start = get_datetime(nowdate())
+	cond, params = ("agent = %(agent)s", {"agent": agent}) if agent else ("1 = 1", {})
 	return flt(frappe.db.sql(
-		f"SELECT COALESCE(SUM(base_cost), 0) FROM `tabAI Call Log` WHERE {cond} AND creation >= %(start)s AND creation < %(end)s",
+		f"SELECT COALESCE(SUM(ai_cost), 0) FROM `tabExcom AI Task` WHERE {cond} AND creation >= %(start)s AND creation < %(end)s",
 		{**params, "start": start, "end": add_days(start, 1)},
 	)[0][0])
 
 
 def over_budget(agent) -> tuple[bool, str]:
-	"""Checked before starting work, so an agent over its cap stops queueing calls ai_interface
-	would refuse anyway. ai_interface enforces the same caps on every call."""
+	"""Checked before starting work: an agent over its cap, or all agents over theirs, start nothing more today."""
 	cap = flt(agent.daily_ai_budget)
-	if cap > 0 and spent_today(f"Excom AI Agent:{agent.name}") >= cap:
+	if cap > 0 and spent_today(agent.name) >= cap:
 		return True, "Daily AI budget of this agent is spent"
 	total = flt(frappe.db.get_single_value("Excom AI Settings", "daily_budget_total"))
 	if total > 0 and spent_today() >= total:

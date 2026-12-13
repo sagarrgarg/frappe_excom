@@ -2,7 +2,7 @@
 
 - `echo`: a self-test. The agent asks its model to restate its own role in one sentence and
   proposes it as a note on itself. It exercises the whole path (gates, the agent's user, prompt
-  assembly with caching, ai_interface with the agent's budget scope, a proposal under policy,
+  assembly with caching, excom_ai.llm (Frappe Flow's models), a proposal under policy,
   execution, audit) and is how Phase 0.3 is accepted.
 - executors `note` and `create_todo`: a comment on the subject, or a ToDo for whoever is in charge.
 """

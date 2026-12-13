@@ -71,10 +71,10 @@ class TestVoice(FrappeTestCase):
 		channel = "voice" if frappe.db.exists("Excom Channel", "voice") else frappe.db.get_value("Excom Channel", {})
 		cls.line = frappe.get_doc({"doctype": "Excom Channel Account", "account_name": LINE, "channel": channel,
 			"status": "Active"}).insert(ignore_permissions=True)
-		if "ai_interface" in frappe.get_installed_apps():
-			from ai_interface.tests.utils import make_provider, make_provider_type
+		if frappe.db.exists("DocType", "Flow Model"):
+			from excom.excom_ai.tests.ai_fixtures import make_provider, make_provider_type
 
-			make_provider_type(PTYPE, adapter_path="ai_interface.tests.test_chat.ScriptedAdapter")
+			make_provider_type(PTYPE, adapter_path="excom.excom_ai.tests.ai_fixtures.ScriptedAdapter")
 			make_provider(PROVIDER, PTYPE, models=[{"model_id": "m-1", "cost_in": 0.000004, "cost_out": 0.00002}],
 				api_base_url="main")
 		frappe.db.commit()
@@ -176,8 +176,8 @@ class TestVoice(FrappeTestCase):
 	# ---- the voice service's endpoints
 
 	def scripted(self, *answers):
-		from ai_interface.tests.test_chat import ScriptedAdapter, answer
-		from ai_interface.tests.utils import settings_for_test
+		from excom.excom_ai.tests.ai_fixtures import ScriptedAdapter, answer
+		from excom.excom_ai.tests.ai_fixtures import settings_for_test
 
 		ScriptedAdapter.script = {"main": [answer(json.dumps(a)) for a in answers]}
 		ScriptedAdapter.seen = []
@@ -186,8 +186,8 @@ class TestVoice(FrappeTestCase):
 		return patch("frappe.get_single", side_effect=lambda dt: s if dt == "AI Settings" else real(dt))
 
 	def test_a_call_from_greeting_to_summary(self):
-		if "ai_interface" not in frappe.get_installed_apps():
-			self.skipTest("ai_interface is not installed")
+		if not frappe.db.exists("DocType", "Flow Model"):
+			self.skipTest("Frappe Flow is not on this site")
 		agent = self.agent()
 		call_id = f"{CALL_ID}{self.n}"
 		call = frappe.get_doc({"doctype": "Excom Call", "direction": "Inbound", "status": "No Answer",

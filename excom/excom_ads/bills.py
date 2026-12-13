@@ -61,7 +61,7 @@ HEADER_KEY_TYPES = ("Billing Setup", "Payments Profile")
 FIGURE_FIELDS = ("bill_no", "bill_date", "document_type", "net_amount", "tax_amount", "total_amount", "cgst_amount", "sgst_amount", "igst_amount", "currency", "supplier_gstin", "company_gstin_on_bill", "original_bill_no", "account_map", "platform_account_ids", "billing_entity")
 
 # Release 2: {"name": callable(bill_doc) -> dict of header fields}. A manual bill's PDF can be read
-# by an extractor (ai_interface) into the same header fields finance types today. The result must go
+# by an extractor (Frappe Flow) into the same header fields finance types today. The result must go
 # through process() like typed figures, and extraction never makes a bill eligible for auto-submit.
 EXTRACTORS: dict = {}
 

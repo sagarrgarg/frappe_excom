@@ -1,4 +1,5 @@
 [pre_model_sync]
+excom.patches.v1_0.ai_models_to_flow
 [post_model_sync]
 excom.patches.v1_0.create_default_excom_channel
 excom.patches.v1_0.migrate_whatsapp_to_excom_messages

@@ -7,10 +7,9 @@
   later, without using an attempt.
 - The kind's handler runs as the agent's own user, never anyone else's; its outcome is stored.
 - A failure retries with growing gaps (2, 4, 8 minutes…) up to the set attempts, then fails.
-  Failures in a row put the agent on hold. A budget refusal from ai_interface is not a failure:
-  the task waits for the next hour.
-- ai() is how every handler calls a model: through ai_interface, charged to the agent's budget
-  scope, attributed to the task, with the cached system blocks of prompts.py.
+  Failures in a row put the agent on hold.
+- ai() is how every handler calls a model: through excom_ai.llm on Frappe Flow's models, its cost
+  added to the task (the agent's budgets read it), with the cached system blocks of prompts.py.
 """
 
 from __future__ import annotations
@@ -68,11 +67,6 @@ def run_task(task_name: str):
 		frappe.db.commit()
 	except Exception as e:
 		frappe.db.rollback()
-		if _budget_refusal(e):
-			frappe.db.set_value("Excom AI Task", task.name, {"status": "Queued", "outcome": str(e)[:500],
-				"not_before": add_to_date(now_datetime(), hours=1)}, update_modified=False)
-			frappe.db.commit()
-			return
 		attempts = cint(task.attempts) + 1
 		max_attempts = cint(settings.max_task_attempts) or 3
 		values = {"attempts": attempts, "error": f"{type(e).__name__}: {e!s}"[:500], "ended_on": now_datetime()}
@@ -105,14 +99,6 @@ def _bump_failures(agent: str, step: int) -> int:
 	return cint(frappe.db.get_value("Excom AI Agent", agent, "consecutive_failures"))
 
 
-def _budget_refusal(e: Exception) -> bool:
-	try:
-		from ai_interface.services.budget import BudgetExceeded
-	except ImportError:
-		return False
-	return isinstance(e, BudgetExceeded)
-
-
 def ai(
 	task,
 	agent,
@@ -126,8 +112,9 @@ def ai(
 	effort: str | None = None,
 	max_tokens: int | None = None,
 ):
-	"""Call a model for a task. Returns ai_interface's result (text, data, usage, log)."""
-	from ai_interface.services.chat import run
+	"""Call a model for a task (excom.excom_ai.llm, on Frappe Flow's models). Returns text, data, usage, model.
+	The agent's AI budgets are checked before the task starts (gates.over_budget), from the tasks' own ai_cost."""
+	from excom.excom_ai.llm import run
 
 	settings = frappe.get_cached_doc("Excom AI Settings")
 	spec = registry.kind(task.kind)
@@ -147,12 +134,9 @@ def ai(
 		reference_doctype="Excom AI Task",
 		reference_name=task.name,
 		action=task.kind,
-		budget_scope=f"Excom AI Agent:{agent.name}",
-		budget_caps={"daily": flt(agent.daily_ai_budget), "monthly": flt(agent.monthly_ai_budget), "action": "Block"},
 		user=agent.service_user or frappe.session.user,
 	)
 	frappe.db.set_value("Excom AI Task", task.name, {
-		"ai_log": result.log,
 		"model": result.model,
 		"effort": effort or settings.get(EFFORT_FIELD.get(spec.effort, "effort_write")),
 		"ai_cost": flt(frappe.db.get_value("Excom AI Task", task.name, "ai_cost")) + flt(result.usage.base_cost),

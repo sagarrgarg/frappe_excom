@@ -146,7 +146,6 @@ class TestAIRecords(FrappeTestCase):
 		self.assertEqual({r.role for r in user.roles}, {"Excom Agent", "Excom AI Sales"})
 		self.assertEqual((user.enabled, user.last_name), (1, "(AI)"))
 		self.assertTrue(frappe.db.exists("Excom Team Member", {"parent": TEAM, "user": user.name}), "a member of its desk")
-		self.assertEqual(a.budget_scope, f"Excom AI Agent:{a.name}")
 		a.agent_type = "Accounts"
 		a.save(ignore_permissions=True)
 		self.assertEqual({r.role for r in frappe.get_doc("User", a.service_user).roles}, {"Excom Agent", "Excom AI Accounts"})
@@ -438,22 +437,17 @@ class TestAIRecords(FrappeTestCase):
 
 	def test_settings(self):
 		s = frappe.get_single("Excom AI Settings")
-		kept = ([r.as_dict() for r in s.dnc_domains], s.prompt_retention_days)
+		kept = [r.as_dict() for r in s.dnc_domains]
 
 		def restore():
 			s.reload()
 			s.dnc_domains = []
-			for r in kept[0]:
+			for r in kept:
 				s.append("dnc_domains", {"domain": r.domain, "reason": r.reason})
-			s.prompt_retention_days = kept[1]
 			s.save(ignore_permissions=True)
 
 		self.addCleanup(restore)
 		s.dnc_domains = []
 		s.append("dnc_domains", {"domain": "https://www.Competitor.example/", "reason": "Competitor"})
-		s.prompt_retention_days = 21
 		s.save(ignore_permissions=True)
 		self.assertEqual(s.dnc_domains[0].domain, "competitor.example")
-		if frappe.db.exists("DocType", "AI App Policy"):
-			self.assertEqual(frappe.db.get_value("AI App Policy", {"parent": "AI Settings", "calling_app": "excom"},
-				"payload_retention_days"), 21)

@@ -405,12 +405,12 @@ def update_lead(proposal, agent):
 
 
 def eval_classify(inp: dict) -> dict:
-	"""Eval target (ai_interface eval sets): the intent for one reply text, as the responder decides it."""
+	"""Eval target (evals.run_set): the intent for one reply text, as the responder decides it."""
 	text = clean(inp.get("text") or "")
 	hit = rule_intent(text)
 	if hit:
 		return {"intent": hit}
-	from ai_interface.services.chat import run
+	from excom.excom_ai.llm import run
 
 	trial = frappe.flags.excom_ai_trial or {}
 	r = run(system=[{"text": CLASSIFY_RULES, "cache": True}], prompt=untrusted(text[:6000], "the buyer's reply"),

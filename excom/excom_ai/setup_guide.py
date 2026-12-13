@@ -6,8 +6,8 @@ drift) and makes no network call; DNS, key tests and the voice health check are 
 
 Who may do what:
 - the page and its buttons: Excom Admin or System Manager (`_check_admin_access`);
-- the AI provider (ai_interface) is System Manager only: it carries every app's AI traffic, so an
-  Excom Admin sees its state and a link, and a System Manager gets the buttons.
+- the AI model (Frappe Flow: Flow Provider key, Flow Model) is System Manager only: it carries every app's AI
+  traffic, so an Excom Admin sees its state and a link, and a System Manager gets the buttons.
 """
 
 from __future__ import annotations
@@ -71,22 +71,21 @@ def _channel_rows(channel: str) -> list:
 
 
 def _provider() -> dict:
-	items = []
-	if not frappe.db.exists("DocType", "AI Settings"):
-		return {"items": [_item(_("The ai_interface app is installed"), False, _("Install ai_interface on this site."))],
-			"system_manager_only": True}
-	# AI Interface reaches models through Frappe Flow (2026-12-14): a Flow Provider holds the API key, a Flow Model
-	# names the model, AI Settings picks the default one.
-	model = frappe.db.get_single_value("AI Settings", "default_model")
-	items.append(_item(_("A default AI model"), bool(model), model or _("None chosen in AI Settings."),
-		get_url_to_form("AI Settings", "AI Settings")))
-	if model and frappe.db.exists("Flow Model", model):
-		from ai_interface.services import flow_models
+	"""The AI model excom calls (excom.excom_ai.llm): Frappe Flow's, chosen in Excom AI Settings or Flow's default."""
+	from excom.excom_ai.llm import models
 
+	if not frappe.db.exists("DocType", "Flow Model"):
+		return {"items": [_item(_("Frappe Flow is on this site"), False, _("Excom's AI needs Frappe v16.65 or later."))],
+			"system_manager_only": True}
+	items = []
+	model = models.default_model()
+	items.append(_item(_("An AI model"), bool(model), model or _("Add a Flow Provider (API key) and a Flow Model."),
+		"/app/flow-model"))
+	if model:
 		enabled, model_id = frappe.db.get_value("Flow Model", model, ["enabled", "model_id"])
 		items.append(_item(_("Model switched on"), bool(enabled), model_id or "", get_url_to_form("Flow Model", model)))
 		try:
-			target = flow_models.target(model)
+			target = models.target(model)
 			key = bool(target.api_key)
 		except Exception:
 			target, key = None, False
@@ -94,28 +93,13 @@ def _provider() -> dict:
 		items.append(_item(_("API key saved"), key, _("set") if key else _("not set"),
 			get_url_to_form("Flow Provider", vendor) if vendor and frappe.db.exists("Flow Provider", vendor)
 			else "/app/flow-provider"))
-		last = frappe.get_all("AI Call Log", {"model": model}, ["status", "creation", "error_message"],
-			order_by="creation desc", limit=1)
-		ok = bool(last) and last[0].status == "Completed"
-		items.append(_item(_("Last call"), ok, (_("{0} at {1}").format(last[0].status, last[0].creation)
-			+ (f" · {last[0].error_message}" if last[0].error_message and not ok else "")) if last else _("none yet"),
-			severity="recommended"))
-	provider = model
-	return {"items": items, "system_manager_only": True, "provider": provider}
+	return {"items": items, "system_manager_only": True, "provider": model}
 
 
 def _budgets() -> dict:
 	s = frappe.get_single("Excom AI Settings")
 	items = [_item(_("A daily AI budget for all agents"), flt(s.daily_budget_total) > 0,
 		_("{0} a day").format(flt(s.daily_budget_total)) if flt(s.daily_budget_total) else _("No limit set."))]
-	if frappe.db.exists("DocType", "AI Settings"):
-		ai = frappe.get_single("AI Settings")
-		excom_row = next((r for r in ai.get("app_budgets") or [] if (r.get("calling_app") or "") == "excom"), None)
-		items.append(_item(_("Budgets switched on in AI Settings"), bool(ai.enable_budget),
-			_("on") if ai.enable_budget else _("off: no AI spend limit across apps"),
-			get_url_to_form("AI Settings", "AI Settings"), severity="recommended"))
-		items.append(_item(_("A budget row for Excom in AI Settings"), bool(excom_row), "",
-			get_url_to_form("AI Settings", "AI Settings"), severity="recommended"))
 	return {"items": items}
 
 
@@ -355,19 +339,21 @@ def status() -> dict:
 @frappe.whitelist(methods=["POST"])
 @user_rate_limit(limit=10, seconds=3600)
 def test_provider() -> dict:
-	"""One tiny real call on the default provider (a few hundredths of a cent; it is logged like any call).
-	System Manager only, as on the provider form."""
+	"""One tiny real call on the AI model excom uses (a few hundredths of a cent). System Manager only."""
 	_check_admin_access()
 	frappe.only_for("System Manager")
-	from ai_interface.services.ai_client import test_provider as run
+	import time
 
-	provider = frappe.db.get_single_value("AI Settings", "default_model")
-	if not provider:
-		frappe.throw(_("Choose a default AI model in AI Settings first."))
-	out = run(provider)
-	frappe.db.commit()
-	return {"ok": bool(out.get("ok")), "detail": (_("Answered in {0} ms using {1}.").format(out.get("latency_ms"),
-		out.get("model")) if out.get("ok") else str(out.get("error") or out.get("error_type") or _("failed")))[:300]}
+	from excom.excom_ai import llm
+
+	started = time.time()
+	try:
+		out = llm.run(prompt="Reply with the single word: ok", max_tokens=20, effort="low", calling_app="excom",
+			action="test_model")
+	except Exception as e:
+		return {"ok": False, "detail": str(e)[:300]}
+	return {"ok": True, "detail": _("Answered in {0} ms using {1}.").format(int((time.time() - started) * 1000),
+		out.model)}
 
 
 @frappe.whitelist(methods=["POST"])

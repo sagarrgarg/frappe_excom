@@ -160,18 +160,13 @@ class TestLearning(FrappeTestCase):
 		from excom.excom_ai.monitor import _trial
 
 		runs = {("cheap", "low"): (False, 70, 0.01), ("mid", "low"): (True, 95, 0.03), ("big", "high"): (True, 100, 0.20)}
-		last = {}
 
-		def gate(eval_set, notes=""):
-			key = (frappe.flags.excom_ai_trial["model"], frappe.flags.excom_ai_trial["effort"])
-			last["run"] = runs[key]
-			return runs[key][0]
+		def run_set(model, effort):
+			passes, score, cost = runs[(model, effort)]
+			return frappe._dict(passes=passes, score=score, cost=cost, misses=[])
 
-		if not frappe.db.exists("AI Eval Set", "Excom Sales reply intents"):
-			self.skipTest("the evaluation set is not installed")
 		with patch("excom.excom_ai.builder.brief.ai_ready", return_value=True), \
-				patch("ai_interface.services.evals.gate", side_effect=gate), \
-				patch.object(learning, "_last_run", side_effect=lambda s: ("RUN", last["run"][1], last["run"][2])):
+				patch("excom.excom_ai.evals.run_set", side_effect=run_set):
 			out = learning.cost_check([{"model": m, "effort": e} for m, e in runs])
 		self.assertEqual([(r["model"], r["passes"]) for r in out], [("mid", True), ("big", True), ("cheap", False)])
 		self.assertTrue(out[0].get("recommended"))
@@ -180,15 +175,13 @@ class TestLearning(FrappeTestCase):
 	def test_the_cost_check_runs_as_a_background_job(self):
 		from excom.excom_ai import api
 
-		if not frappe.db.exists("AI Eval Set", "Excom Sales reply intents"):
-			self.skipTest("the evaluation set is not installed")
 		frappe.cache.delete_value(learning.COST_CHECK_CURRENT)
 		self.addCleanup(frappe.cache.delete_value, learning.COST_CHECK_CURRENT)
 		queued = []
 		pairs = [{"model": "cheap", "effort": "low"}, {"model": "mid", "effort": "low"}]
 		with patch("excom.excom_ai.builder.brief.ai_ready", return_value=True), \
 				patch("frappe.enqueue", side_effect=lambda method, **kw: queued.append((method, kw))), \
-				patch("ai_interface.services.evals.gate") as gate:
+				patch("excom.excom_ai.evals.run_set") as gate:
 			started = api.cost_check(json.dumps(pairs))
 			gate.assert_not_called()  # nothing is scored inside the web request
 		self.assertEqual(started["status"], "queued")
@@ -204,15 +197,13 @@ class TestLearning(FrappeTestCase):
 
 		# the worker runs it and keeps the result where the endpoint reads it
 		scores = {"cheap": (False, 70, 0.01), "mid": (True, 95, 0.03)}
-		last = {}
 
-		def gate(eval_set, notes=""):
-			last["run"] = scores[frappe.flags.excom_ai_trial["model"]]
-			return last["run"][0]
+		def run_set(model, effort):
+			passes, score, cost = scores[model]
+			return frappe._dict(passes=passes, score=score, cost=cost, misses=[])
 
 		with patch("excom.excom_ai.builder.brief.ai_ready", return_value=True), \
-				patch("ai_interface.services.evals.gate", side_effect=gate), \
-				patch.object(learning, "_last_run", side_effect=lambda s: ("RUN", last["run"][1], last["run"][2])):
+				patch("excom.excom_ai.evals.run_set", side_effect=run_set):
 			learning.run_cost_check(job=kw["job"], candidates=kw["candidates"])
 		done = api.cost_check(job=job)
 		self.assertEqual(done["status"], "done")

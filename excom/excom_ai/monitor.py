@@ -32,10 +32,9 @@ PROMOTE_AFTER = 20
 
 
 def _spend(agent_name: str, since) -> float:
-	if not frappe.db.table_exists("AI Call Log"):
-		return 0.0
-	return flt(frappe.db.sql("SELECT SUM(base_cost) FROM `tabAI Call Log` WHERE budget_scope = %s AND creation >= %s",
-		(f"Excom AI Agent:{agent_name}", since))[0][0])
+	"""The agent's AI spend since a time (USD), from its tasks' ai_cost."""
+	return flt(frappe.db.sql("SELECT SUM(ai_cost) FROM `tabExcom AI Task` WHERE agent = %s AND creation >= %s",
+		(agent_name, since))[0][0])
 
 
 def working_hours_waited(since, until=None) -> float:
@@ -304,20 +303,16 @@ def handover(agent_name: str, new_owner: str, new_backup: str | None = None, by:
 
 def gate_change(model: str | None = None, effort: str | None = None) -> None:
 	"""Before a model or effort change goes live: the Sales reply-intents set must still pass with it.
-	Refused (ValidationError) when it scores below its threshold. Skipped when no provider is set up."""
+	Refused (ValidationError) when it scores below its threshold. Skipped when no model is set up."""
+	from excom.excom_ai import evals
 	from excom.excom_ai.builder.brief import ai_ready
-	from excom.excom_ai.evals import SET
 
-	if not ai_ready() or not frappe.db.exists("AI Eval Set", SET):
+	if not ai_ready():
 		return
-	from ai_interface.services import evals
-
-	with _trial(model, effort):
-		ok = evals.gate(SET, notes=_("before changing to model {0}, effort {1}").format(model or "-", effort or "-"))
-	if not ok:
-		score = frappe.db.get_value("AI Eval Set", SET, "last_score")
-		frappe.throw(_("The evaluation set scores {0}% with this change, below its threshold: the change is not saved.").format(
-			round(flt(score))))
+	r = evals.run_set(model, effort)
+	if not r.passes:
+		frappe.throw(_("The evaluation set scores {0}% with this change, below its threshold of {1}%: the change is not "
+			"saved.").format(round(flt(r.score)), evals.THRESHOLD))
 
 
 class _trial:

@@ -6,7 +6,7 @@ status: "ok" | "warn" | "error" | "off" (not set up yet). Reads local records on
 calls — so the page is fast and safe to refresh. The "Test" actions (Meta debug_token, Google
 connection test) live in their own endpoints and update the records this reads.
 
-Sections: Meta, Google, ad accounts, lead sources, apps (Webshop, India Compliance, ai_interface,
+Sections: Meta, Google, ad accounts, lead sources, apps (Webshop, India Compliance, Frappe Flow AI,
 blockers), ad bills, and the attribution chain (ad → lead/chat → order → invoice → ad bill) over the
 last 30 days, so a broken link shows up as a number that stays at zero.
 """
@@ -293,11 +293,12 @@ def apps_section() -> dict:
 		has_location = frappe.db.exists("Accounting Dimension", {"document_type": "Location"})
 		if not has_location:
 			items.append(_item("app:lbs", "Location Based Series blocks Purchase Invoices", "error", "It refuses every Purchase Invoice unless a 'Location' accounting dimension exists, so ad bills end in Error.", "Create the Location accounting dimension, or uninstall location_based_series from this site.", get_url_to_list("Accounting Dimension")))
-	if "ai_interface" in installed:
-		ok = _exists("AI Settings") and bool(frappe.db.get_single_value("AI Settings", "default_model"))
-		items.append(_item("app:ai", "ai_interface (Phase 2 AI analyst)", "ok" if ok else "off", "Installed" + ("; a default model is set." if ok else "; no default AI model yet."), "" if ok else "Phase 2: add a Flow Provider (API key) and pick a default model in AI Settings."))
-	else:
-		items.append(_item("app:ai", "ai_interface (Phase 2 AI analyst)", "off", "Not installed on this site."))
+	from excom.excom_ai.llm import ready
+
+	ok = ready()  # Frappe Flow: a Flow Provider key and an enabled Flow Model
+	items.append(_item("app:ai", "Frappe Flow AI (Phase 2 AI analyst)", "ok" if ok else "off",
+		"A model is set up." if ok else "No AI model yet.",
+		"" if ok else "Phase 2: add a Flow Provider (API key) and a Flow Model in Frappe Flow."))
 	return _section("apps", "Connected apps", items, "Excom owns people and conversations, Webshop owns orders, India Compliance owns GST.")
 
 

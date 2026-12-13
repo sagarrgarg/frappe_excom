@@ -413,13 +413,14 @@
    "fieldtype": "Currency",
    "label": "Daily AI Budget",
    "default": "5",
-   "description": "In AI Settings' base currency; enforced by ai_interface for this agent's scope."
+   "description": "In USD (LiteLLM's price); checked before each task. 0 = no cap."
   },
   {
    "fieldname": "monthly_ai_budget",
    "fieldtype": "Currency",
    "label": "Monthly AI Budget",
-   "default": "100"
+   "default": "100",
+   "description": "In USD (LiteLLM's price); checked before each task. 0 = no cap."
   },
   {
    "fieldname": "cb4",
@@ -434,9 +435,10 @@
   },
   {
    "fieldname": "model",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
    "label": "Model Override",
-   "description": "Blank: Excom AI Settings, then AI Settings routing."
+   "description": "A Frappe Flow model for this agent. Blank: Excom AI Settings' default, then Flow's.",
+   "options": "Flow Model"
   },
   {
    "fieldname": "metrics",
@@ -447,7 +449,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-15 12:00:00.000000",
+ "modified": "2026-12-14 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Excom AI",
  "name": "Excom AI Agent",

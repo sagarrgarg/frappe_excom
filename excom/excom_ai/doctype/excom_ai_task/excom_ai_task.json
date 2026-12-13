@@ -21,7 +21,6 @@
   "ended_on",
   "model",
   "effort",
-  "ai_log",
   "cb2",
   "provider",
   "records",
@@ -136,13 +135,6 @@
    "read_only": 1
   },
   {
-   "fieldname": "ai_log",
-   "fieldtype": "Link",
-   "label": "AI Call",
-   "options": "AI Call Log",
-   "read_only": 1
-  },
-  {
    "fieldname": "cb2",
    "fieldtype": "Column Break"
   },
@@ -204,7 +196,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-10 10:00:00.000000",
+ "modified": "2026-12-14 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Excom AI",
  "name": "Excom AI Task",

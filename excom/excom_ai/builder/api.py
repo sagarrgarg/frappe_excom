@@ -9,7 +9,7 @@ Who may do what:
 - name the people of an agent (owner, backup, reviewers, escalation, team): naming anyone but
   oneself as owner, and any backup, reviewer or escalation, needs an Excom Admin, or the manager of
   the agent's team naming members of that team (HLD-007 §14). The backup changes none of these.
-- an AI budget of 0 means no limit (ai_interface and gates.over_budget): only an Excom Admin sets it.
+- an AI budget of 0 means no limit (gates.over_budget): only an Excom Admin sets it.
 """
 
 from __future__ import annotations
@@ -198,12 +198,10 @@ def agent(name: str) -> dict:
 	pack = service.pack_of(doc.agent_type)
 	month = get_datetime(get_first_day(nowdate()))
 	usage = {"today": 0, "month": 0, "calls_month": 0}
-	if frappe.db.table_exists("AI Call Log"):
-		scope = f"Excom AI Agent:{name}"
-		for key, since in (("today", get_datetime(nowdate())), ("month", month)):
-			usage[key] = flt(frappe.db.sql("SELECT SUM(base_cost) FROM `tabAI Call Log` WHERE budget_scope = %s AND creation >= %s",
-				(scope, since))[0][0])
-		usage["calls_month"] = frappe.db.count("AI Call Log", {"budget_scope": scope, "creation": [">=", month]})
+	for key, since in (("today", get_datetime(nowdate())), ("month", month)):  # USD, from the tasks' own ai_cost
+		usage[key] = flt(frappe.db.sql("SELECT SUM(ai_cost) FROM `tabExcom AI Task` WHERE agent = %s AND creation >= %s",
+			(name, since))[0][0])
+	usage["calls_month"] = frappe.db.count("Excom AI Task", {"agent": name, "creation": [">=", month], "ai_cost": [">", 0]})
 	return {
 		"agent": {f: doc.get(f) for f in ("name", "agent_name", "title", "agent_type", "company", "status", "hold_reason",
 			"service_user", "avatar", "owner_user", "backup_user", "team", "escalation_user", "reviewers", "acting_owner",
@@ -315,7 +313,7 @@ def set_limits(name: str, daily_ai_budget=None, monthly_ai_budget=None, office_h
 		if amount < 0:
 			frappe.throw(_("Budgets cannot be negative."))
 		if amount == 0 and flt(doc.get(field)) != 0 and not _roles() & MANAGERS:
-			# 0 is no limit at all (gates.over_budget, ai_interface): an Excom Admin's decision
+			# 0 is no limit at all (gates.over_budget): an Excom Admin's decision
 			frappe.throw(_("Only an Excom Admin removes an agent's AI budget (0 means no limit)."), frappe.PermissionError)
 		doc.set(field, amount)
 	if office_hours:

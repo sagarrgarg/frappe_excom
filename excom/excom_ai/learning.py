@@ -125,19 +125,11 @@ def keep_subject(proposal, agent):
 # ── cost tuning ──────────────────────────────────────────────────────────────
 
 
-def _last_run(eval_set: str) -> tuple:
-	run = frappe.db.get_value("AI Eval Set", eval_set, "last_run")
-	score, cost = frappe.db.get_value("AI Eval Run", run, ["score", "base_cost"]) if run else (0, 0)
-	return run, score, cost
-
-
-def _cost_check_ready() -> str:
+def _cost_check_ready() -> None:
 	from excom.excom_ai.builder.brief import ai_ready
-	from excom.excom_ai.evals import SET
 
-	if not ai_ready() or not frappe.db.exists("AI Eval Set", SET):
-		frappe.throw(_("No model provider or no evaluation set: nothing to compare."))
-	return SET
+	if not ai_ready():
+		frappe.throw(_("No AI model is set up: nothing to compare."))
 
 
 def cost_check(candidates: list[dict]) -> list[dict]:
@@ -145,30 +137,23 @@ def cost_check(candidates: list[dict]) -> list[dict]:
 	each, so a person starts it). Returns them cheapest first, the passing ones marked; the first
 	passing one is the recommendation. Up to six passes over the set: it runs as a background job
 	(start_cost_check), never inside a web request."""
-	from excom.excom_ai.monitor import _trial
+	from excom.excom_ai import evals
 
-	SET = _cost_check_ready()
-	from ai_interface.services import evals
-
-	threshold = flt(frappe.db.get_value("AI Eval Set", SET, "pass_threshold"))
+	_cost_check_ready()
 	out = []
 	for c in candidates[:6]:
 		model, effort = c.get("model") or None, c.get("effort") or None
-		with _trial(model, effort):
-			ok = evals.gate(SET, notes=_("cost check: model {0}, effort {1}").format(model or "-", effort or "-"))
-		run, score, cost = _last_run(SET)
-		out.append({"model": model, "effort": effort, "score": flt(score), "cost": flt(cost), "passes": bool(ok), "run": run})
+		r = evals.run_set(model, effort)
+		out.append({"model": model, "effort": effort, "score": flt(r.score), "cost": flt(r.cost), "passes": bool(r.passes),
+			"misses": r.misses[:10]})
 	out.sort(key=lambda r: (not r["passes"], r["cost"]))
 	if out and out[0]["passes"]:
 		out[0]["recommended"] = True
-	frappe.get_doc("AI Eval Set", SET).add_comment("Comment", _("Cost check (threshold {0}%): {1}").format(threshold, "; ".join(
-		f"{r['model'] or 'default'}/{r['effort'] or 'default'} {round(r['score'])}% {r['cost']:.4f}" for r in out)))
 	return out
 
 
 # The cost check runs in the background: the endpoint queues it and returns a job id at once, and
-# the result is kept (a week) where the endpoint reads it back. It is also written as a comment on
-# the evaluation set, as before.
+# the result is kept (a week) where the endpoint reads it back.
 COST_CHECK_KEY = "excom_ai:cost_check:{0}"
 COST_CHECK_CURRENT = "excom_ai:cost_check:current"
 COST_CHECK_TTL = 7 * 24 * 3600
