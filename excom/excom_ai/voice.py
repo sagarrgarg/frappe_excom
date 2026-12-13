@@ -205,7 +205,8 @@ def _verify_voice_key():
 
 
 def _state(token: str) -> dict:
-	state = frappe.cache.get_value(_key(token or ""))
+	# never this request's local copy: an end() in the same request must be seen (Frappe 16.65 keeps the copy)
+	state = frappe.cache.get_value(_key(token or ""), use_local_cache=False)
 	if not state:
 		frappe.throw(_("This call has ended."), frappe.DoesNotExistError)
 	return state

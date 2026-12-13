@@ -190,7 +190,8 @@ class TestTemplateSteward(FrappeTestCase):
 		}
 		for why, (body, samples) in bad.items():
 			self.assertTrue(templates.check_body(spec, "WhatsApp", body, samples), why)
-		customer = frappe.db.get_value("Customer", {}, "customer_name")
+		# a full name (a lone first name is deliberately not treated as a real record)
+		customer = frappe.db.get_value("Customer", {"customer_name": ["like", "% %"]}, "customer_name")
 		if customer and len(customer) >= 3:
 			self.assertTrue(templates.check_body(spec, "WhatsApp", GOOD["body"], [customer, "1", "2"]), "a real customer")
 		email = "Dear {{1}},\n\nThe following is open ({{2}}):\n\n{{content}}\n\nKind regards"
