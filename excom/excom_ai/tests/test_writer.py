@@ -30,13 +30,16 @@ def _cleanup():
 	agents = frappe.get_all("Excom AI Agent", {"agent_name": ["like", "QA Wri%"]}, pluck="name")
 	for dt in ("Excom AI Proposal", "Excom AI Task", "Excom AI Enrollment", "Excom AI Sequence"):
 		frappe.db.delete(dt, {"agent": ["in", agents or ["-"]]})
-	comps = frappe.get_all("Excom AI Company", {"company_name": ["like", "QA Wri%"]}, pluck="name")
-	frappe.db.delete("Excom AI Person", {"company": ["in", comps or ["-"]]})
-	frappe.db.delete("Excom AI Company", {"name": ["in", comps or ["-"]]})
+	# Leads first: ERPNext 16.63 re-saves a deleted Lead's Prospect, whose Research link must still resolve.
 	for lead in frappe.get_all("Lead", {"email_id": ["like", "%qa-wri.example"]}, pluck="name"):
 		from excom.excom_ai.tests.test_ai_records import _delete_lead
 
 		_delete_lead(lead)
+	for prospect in frappe.get_all("Prospect", {"company_name": ["like", "QA Wri%"]}, pluck="name"):
+		frappe.delete_doc("Prospect", prospect, force=True, ignore_permissions=True)
+	comps = frappe.get_all("Excom AI Company", {"company_name": ["like", "QA Wri%"]}, pluck="name")
+	frappe.db.delete("Excom AI Person", {"company": ["in", comps or ["-"]]})
+	frappe.db.delete("Excom AI Company", {"name": ["in", comps or ["-"]]})
 	accs = frappe.get_all("Excom Channel Account", {"account_name": BOX}, pluck="name")
 	for t in frappe.get_all("Excom Thread", {"account": ["in", accs or ["-"]]}, pluck="name"):
 		frappe.db.delete("Excom Message", {"thread": t})
