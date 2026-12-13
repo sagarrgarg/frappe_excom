@@ -75,24 +75,32 @@ def _provider() -> dict:
 	if not frappe.db.exists("DocType", "AI Settings"):
 		return {"items": [_item(_("The ai_interface app is installed"), False, _("Install ai_interface on this site."))],
 			"system_manager_only": True}
-	ai = frappe.get_single("AI Settings")
-	provider = ai.default_provider
-	items.append(_item(_("A default AI provider"), bool(provider), provider or _("None chosen in AI Settings."),
+	# AI Interface reaches models through Frappe Flow (2026-12-14): a Flow Provider holds the API key, a Flow Model
+	# names the model, AI Settings picks the default one.
+	model = frappe.db.get_single_value("AI Settings", "default_model")
+	items.append(_item(_("A default AI model"), bool(model), model or _("None chosen in AI Settings."),
 		get_url_to_form("AI Settings", "AI Settings")))
-	if provider and frappe.db.exists("AI Provider", provider):
-		p = frappe.get_doc("AI Provider", provider)
-		key = p.get_password("api_key", raise_exception=False) or p.get_password("auth_token", raise_exception=False)
-		items.append(_item(_("Provider switched on"), bool(p.enabled), "", get_url_to_form("AI Provider", provider)))
-		items.append(_item(_("API key saved"), bool(key) or bool(p.type_no_credential), _("set") if key else _("not set"),
-			get_url_to_form("AI Provider", provider)))
-		models = [m.model_id for m in p.models or [] if m.enabled and m.model_id]
-		items.append(_item(_("At least one model switched on"), bool(models), ", ".join(models[:4]) or
-			_("Use Fetch models on the provider."), get_url_to_form("AI Provider", provider)))
-		items.append(_item(_("Last connection test"), p.health_status in ("Healthy", "Degraded"),
-			_("{0}; last success {1}").format(p.health_status or "Unknown", p.last_success or _("never"))
-			+ (f" · {p.last_error}" if p.last_error and p.health_status == "Down" else ""), severity="recommended"))
-	items.append(_item(_("Default model"), bool(ai.default_model), ai.default_model or _("Not set in AI Settings."),
-		get_url_to_form("AI Settings", "AI Settings")))
+	if model and frappe.db.exists("Flow Model", model):
+		from ai_interface.services import flow_models
+
+		enabled, model_id = frappe.db.get_value("Flow Model", model, ["enabled", "model_id"])
+		items.append(_item(_("Model switched on"), bool(enabled), model_id or "", get_url_to_form("Flow Model", model)))
+		try:
+			target = flow_models.target(model)
+			key = bool(target.api_key)
+		except Exception:
+			target, key = None, False
+		vendor = target.vendor if target else (model_id or "").partition("/")[0]
+		items.append(_item(_("API key saved"), key, _("set") if key else _("not set"),
+			get_url_to_form("Flow Provider", vendor) if vendor and frappe.db.exists("Flow Provider", vendor)
+			else "/app/flow-provider"))
+		last = frappe.get_all("AI Call Log", {"model": model}, ["status", "creation", "error_message"],
+			order_by="creation desc", limit=1)
+		ok = bool(last) and last[0].status == "Completed"
+		items.append(_item(_("Last call"), ok, (_("{0} at {1}").format(last[0].status, last[0].creation)
+			+ (f" · {last[0].error_message}" if last[0].error_message and not ok else "")) if last else _("none yet"),
+			severity="recommended"))
+	provider = model
 	return {"items": items, "system_manager_only": True, "provider": provider}
 
 
@@ -353,9 +361,9 @@ def test_provider() -> dict:
 	frappe.only_for("System Manager")
 	from ai_interface.services.ai_client import test_provider as run
 
-	provider = frappe.db.get_single_value("AI Settings", "default_provider")
+	provider = frappe.db.get_single_value("AI Settings", "default_model")
 	if not provider:
-		frappe.throw(_("Choose a default AI provider in AI Settings first."))
+		frappe.throw(_("Choose a default AI model in AI Settings first."))
 	out = run(provider)
 	frappe.db.commit()
 	return {"ok": bool(out.get("ok")), "detail": (_("Answered in {0} ms using {1}.").format(out.get("latency_ms"),

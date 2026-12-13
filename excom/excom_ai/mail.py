@@ -24,6 +24,8 @@ import time
 from urllib.parse import quote
 
 import frappe
+
+from excom.excom_ai import service_user
 import requests
 from frappe import _
 from frappe.rate_limiter import rate_limit
@@ -251,7 +253,7 @@ def sent_today(account: str) -> int:
 	"""Emails agents sent from this mailbox today (their own users wrote them)."""
 	return cint(frappe.db.sql("""SELECT COUNT(*) FROM `tabExcom Message` WHERE account = %s AND direction = 'Outbound'
 		AND channel = 'email' AND creation >= %s AND created_by_user LIKE %s""",
-		(account, get_datetime(nowdate()), "%@ai-agents.invalid"))[0][0])
+		(account, get_datetime(nowdate()), service_user.LIKE))[0][0])
 
 
 def room(agent, account: str) -> int:

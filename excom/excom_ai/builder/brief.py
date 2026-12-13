@@ -184,7 +184,7 @@ BRIEF_SCHEMA = {
 def ai_ready() -> bool:
 	if "ai_interface" not in frappe.get_installed_apps():
 		return False
-	return bool(frappe.db.get_single_value("AI Settings", "default_provider"))
+	return bool(frappe.db.get_single_value("AI Settings", "default_model"))
 
 
 def ai_polish(d: dict, knowledge_md: str, keywords: str) -> dict:

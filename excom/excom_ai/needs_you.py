@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 
 import frappe
+
+from excom.excom_ai import service_user
 from frappe import _
 from frappe.utils import cint, now_datetime
 
@@ -207,7 +209,7 @@ def shadow_comparison(agent: str, limit: int = 50) -> list:
 		human = None
 		if r.thread:
 			human = frappe.db.get_value("Excom Message", {"thread": r.thread, "direction": "Outbound",
-				"creation": [">=", r.creation], "created_by_user": ["not like", "%@ai-agents.invalid"]},
+				"creation": [">=", r.creation], "created_by_user": ["not like", service_user.LIKE]},
 				["name", "content_text", "created_by_user", "creation"], as_dict=True, order_by="creation asc")
 		r.person_sent = human
 	return rows

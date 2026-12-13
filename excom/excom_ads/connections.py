@@ -294,8 +294,8 @@ def apps_section() -> dict:
 		if not has_location:
 			items.append(_item("app:lbs", "Location Based Series blocks Purchase Invoices", "error", "It refuses every Purchase Invoice unless a 'Location' accounting dimension exists, so ad bills end in Error.", "Create the Location accounting dimension, or uninstall location_based_series from this site.", get_url_to_list("Accounting Dimension")))
 	if "ai_interface" in installed:
-		ok = _exists("AI Settings") and bool(frappe.db.get_single_value("AI Settings", "default_provider") if frappe.get_meta("AI Settings").has_field("default_provider") else True)
-		items.append(_item("app:ai", "ai_interface (Phase 2 AI analyst)", "ok" if ok else "off", "Installed" + ("; a default provider is set." if ok else "; no default AI provider yet."), "" if ok else "Phase 2: set up an AI provider in AI Settings."))
+		ok = _exists("AI Settings") and bool(frappe.db.get_single_value("AI Settings", "default_model"))
+		items.append(_item("app:ai", "ai_interface (Phase 2 AI analyst)", "ok" if ok else "off", "Installed" + ("; a default model is set." if ok else "; no default AI model yet."), "" if ok else "Phase 2: add a Flow Provider (API key) and pick a default model in AI Settings."))
 	else:
 		items.append(_item("app:ai", "ai_interface (Phase 2 AI analyst)", "off", "Not installed on this site."))
 	return _section("apps", "Connected apps", items, "Excom owns people and conversations, Webshop owns orders, India Compliance owns GST.")

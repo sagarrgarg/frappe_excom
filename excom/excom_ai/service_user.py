@@ -19,7 +19,11 @@ import frappe
 
 from excom.excom_ai.constants import PACK_ROLES
 
-DOMAIN = "ai-agents.invalid"
+# Frappe 16.65 refuses a new user on a `.invalid` address, so agents made since 2026-12-14 get `.example` (also
+# reserved, never delivered to); agents made before keep their `.invalid` user and are still recognised.
+DOMAIN = "ai-agents.example"
+DOMAINS = (DOMAIN, "ai-agents.invalid")
+LIKE = "%@ai-agents.%"  # SQL pattern for any agent's user, old or new
 
 
 def address_for(agent) -> str:
@@ -66,7 +70,7 @@ def disable(agent) -> None:
 
 
 def is_service_user(user: str | None) -> bool:
-	return bool(user and user.endswith("@" + DOMAIN))
+	return bool(user and user.endswith(tuple("@" + d for d in DOMAINS)))
 
 
 def claim_for(user: str, thread: str | None = None) -> str:

@@ -141,7 +141,7 @@ class TestAIRecords(FrappeTestCase):
 		a = self.agent()
 		self.assertEqual({r.action for r in a.policies}, {r.action for r in frappe.get_doc("Excom AI Agent Type", "Sales").default_policies})
 		user = frappe.get_doc("User", a.service_user)
-		self.assertTrue(user.name.endswith("@ai-agents.invalid"))
+		self.assertTrue(user.name.endswith("@ai-agents.example"))
 		self.assertTrue(service_user.is_service_user(user.name))
 		self.assertEqual({r.role for r in user.roles}, {"Excom Agent", "Excom AI Sales"})
 		self.assertEqual((user.enabled, user.last_name), (1, "(AI)"))
