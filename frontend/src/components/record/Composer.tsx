@@ -147,8 +147,8 @@ export function Composer({ contact, via, setVia, replyingTo, clearReply, emailDr
   const busy = sending || sendingNote || sendingEmail;
   const placeholder = note ? "Write an internal note — only your team sees this"
     : blocked ? "No access to this account — pick another in Reply via"
-    : templateRequired ? "Session closed — send a template"
-    : dmWindowClosed ? "Reply window closed — the customer must message first (24h rule)"
+    : templateRequired ? "No reply from them in 24 h — send a ready message"
+    : dmWindowClosed ? "No reply from them in 24 h — wait for them to write"
     : isEmail ? "Write your email…"
     : `Message ${via?.identifier || contact.contactName}  ·  / for canned responses`;
 
@@ -156,7 +156,7 @@ export function Composer({ contact, via, setVia, replyingTo, clearReply, emailDr
     { id: "attach", label: "Attach file", icon: <Paperclip />, onSelect: fileUpload.openFilePicker },
     { id: "image", label: "Image", icon: <ImageIcon />, onSelect: fileUpload.openFilePicker },
     ...(isWhatsApp ? [
-      { id: "template", label: "WhatsApp template", icon: <FileText />, onSelect: () => setTemplateOpen(true) },
+      { id: "template", label: "Ready message (WhatsApp template)", icon: <FileText />, onSelect: () => setTemplateOpen(true) },
       { id: "sticker", label: "Sticker", icon: <Sticker />, onSelect: () => { const r = stickerBtn.current?.getBoundingClientRect(); if (r) setStickerPos({ bottom: window.innerHeight - r.top + 8, left: Math.max(8, r.left) }); setStickerOpen(true); } },
     ] : []),
     { id: "canned", label: "Canned response", icon: <Zap />, onSelect: () => { setText("/"); setCanned(true); setCannedSearch(""); taRef.current?.focus(); } },
@@ -286,7 +286,7 @@ export function Composer({ contact, via, setVia, replyingTo, clearReply, emailDr
             {note ? <X /> : <StickyNote />}
           </Button>
           {templateRequired && !note ? (
-            <Button variant="primary" onClick={() => setTemplateOpen(true)} className="shrink-0" aria-label="Send a template" title="The 24h session is closed: send an approved template to reopen it"><FileText /><span className="hidden tablet:inline">Template</span></Button>
+            <Button variant="primary" onClick={() => setTemplateOpen(true)} className="shrink-0" aria-label="Pick a ready message" title="WhatsApp allows free typing only within 24 hours of their last message. A ready (approved) message restarts the chat; when they reply, you can type again."><FileText /><span className="hidden tablet:inline">Ready message</span></Button>
           ) : (
             <Button variant={note ? "default" : "primary"} size="icon" onClick={send} disabled={busy || (!note && blocked) || (!text.trim() && !isEmail) || (isEmail && !note && !(emailDraft?.html || "").replace(/<[^>]+>/g, "").trim())} aria-label={note ? "Add note" : "Send"} title={`${note ? "Add note" : "Send"}  ${MOD}+⏎`} className={cn("shrink-0", note && "bg-crayon-amber-base text-white border-transparent hover:bg-crayon-amber-text")}>
               {busy ? <Loader2 className="animate-spin" /> : note ? <StickyNote /> : <Send />}

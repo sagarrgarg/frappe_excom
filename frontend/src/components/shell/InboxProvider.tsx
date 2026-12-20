@@ -11,7 +11,7 @@ import {
   DEFAULT_VIEWS, EMPTY_FILTERS, filtersFromParams, loadSavedViews, paramsFromFilters, persistSavedViews,
   viewPredicate, kindMatches, type InboxFilters, type SavedView,
 } from "../../lib/views";
-import { applyDensity, getDensity, type Density } from "../../lib/ui-flag";
+import { applyDensity, getDensity, isManager, type Density } from "../../lib/ui-flag";
 import type { UnifiedContact } from "../../types";
 
 interface InboxCtx {
@@ -188,7 +188,11 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
     else if (next.get("panel") === "details") { navigate(-1); }
   }, [bp, sp, setSp, navigate]);
   const toggleDetails = useCallback(() => setDetailsOpen(!detailsOpen), [detailsOpen, setDetailsOpen]);
-  const [paneOpen, setPaneOpenState] = useState<boolean>(() => { try { return localStorage.getItem("excom_inbox_pane") !== "0"; } catch { return true; } });
+  // The column of inboxes and mail folders (about 25 lines on GGIL) is a manager's and a mail user's tool;
+  // a salesperson starts without it (the view line still switches inbox) and can open it once, remembered.
+  const [paneOpen, setPaneOpenState] = useState<boolean>(() => {
+    try { const v = localStorage.getItem("excom_inbox_pane"); return v === null ? isManager() : v !== "0"; } catch { return isManager(); }
+  });
   const setPaneOpen = useCallback((open: boolean) => { setPaneOpenState(open); try { localStorage.setItem("excom_inbox_pane", open ? "1" : "0"); } catch { /* private window */ } }, []);
   const [listCollapsed, setListCollapsed] = useState<boolean>(() => { try { return localStorage.getItem("excom_list_collapsed") === "true"; } catch { return false; } });
   const toggleList = useCallback(() => setListCollapsed((v) => { try { localStorage.setItem("excom_list_collapsed", String(!v)); } catch { /* ignore */ } return !v; }), []);

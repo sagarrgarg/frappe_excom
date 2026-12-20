@@ -3,7 +3,7 @@ import { Avatar, Button, Chip, OverflowMenu, Toolbar, useContainerWidth, Context
 import type { UnifiedContact } from "../../types";
 import type { RecordRef } from "../../hooks/useRecordLinks";
 import { deskUrl } from "../../hooks/useRecordLinks";
-import { CallButton } from "../voice/CallButton";
+import { CallButton, callChoices } from "../voice/CallButton";
 import { WhatsAppCallButton } from "../voice/WhatsAppCallButton";
 import { useSoftphoneContext } from "../voice/SoftphoneProvider";
 import type { Accent } from "../primitives/Chip";
@@ -54,7 +54,9 @@ export function RecordHeader({ contact, record, onBack, showBack, menuGroups, on
     ? [{ id: "phone-call", label: "Call by phone", icon: <Phone />, disabled: phone.state.call.phase !== "none",
         onSelect: () => void phone.dial(contact.contactInfo.phone!, { thread: contact.activeAccountId, displayName: contact.contactName }) }]
     : [];
-  const rest = [...(byPhone.length ? [byPhone] : []), ...(roomy ? menuGroups.map((g) => g.filter((i) => !PROMOTED.includes(i.id))) : menuGroups)];
+  // How the call goes (browser or handset, which line) is a choice for a few; it sits in this ⋯, not a second one.
+  const choices = waCall ? [] : callChoices(phone, contact.contactInfo.phone, { thread: contact.activeAccountId, displayName: contact.contactName });
+  const rest = [...(byPhone.length ? [byPhone] : []), ...(choices.length ? [choices] : []), ...(roomy ? menuGroups.map((g) => g.filter((i) => !PROMOTED.includes(i.id))) : menuGroups)];
   const sub = [contact.contactInfo.company, contact.contactInfo.phone || contact.contactInfo.email].filter(Boolean).join(" · ");
   return (
     <ContextMenu groups={menuGroups}>

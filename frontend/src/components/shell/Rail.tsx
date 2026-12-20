@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
-  Plus, Sun, Inbox, KanbanSquare, Users, Radio, BarChart3, Building2, ChevronsUpDown,
+  Plus, Sun, Inbox, MoreHorizontal, KanbanSquare, Users, Radio, BarChart3, Building2, ChevronsUpDown,
   Shield, GitMerge, ListChecks, Cog, Settings, Rows3, LogOut, Bug, Sparkles, ArrowLeftRight, Keyboard, ListTodo, Phone,
   CheckSquare, Megaphone, PanelLeftClose, PanelLeftOpen, Bot,
 } from "lucide-react";
@@ -91,11 +91,16 @@ export function Rail() {
   const secondary: RailItem[] = [
     // Only where a voice line exists — an empty Calls page on a site with no telephony is noise.
     ...(voiceEnabled ? [{ to: "/calls", label: "Calls", icon: <Phone /> } as RailItem] : []),
-    { to: "/broadcasts", label: "Broadcasts", icon: <Radio /> },
-    { to: "/analytics", label: "Analytics", icon: <BarChart3 /> },
-    ...(hasRole("Excom Marketing") || isManager ? [{ to: "/marketing", label: "Marketing", icon: <Megaphone /> } as RailItem] : []),
-    // The Agents API is for Excom users (excom_ai/builder/api.py _can_see_agents).
-    ...(hasRole("Excom Agent") || isManager ? [{ to: "/agents", label: "Agents", icon: <Bot /> } as RailItem] : []),
+    // A salesperson's bar is short (2026-12-20): Inbox, Tasks, Pipeline, Contacts, Calls. Broadcasts,
+    // Analytics, Marketing and the AI agents are a manager's daily pages; for everyone else they are
+    // one tap away under More, where they always were too.
+    ...(isManager ? [
+      { to: "/broadcasts", label: "Broadcasts", icon: <Radio /> },
+      { to: "/analytics", label: "Analytics", icon: <BarChart3 /> },
+      { to: "/marketing", label: "Marketing", icon: <Megaphone /> },
+      // The Agents API is for Excom users (excom_ai/builder/api.py _can_see_agents).
+      { to: "/agents", label: "Agents", icon: <Bot /> },
+    ] as RailItem[] : [{ to: "/more", label: "More", icon: <MoreHorizontal /> } as RailItem]),
   ];
 
   const inboxActive = location.pathname.startsWith("/inbox") || location.pathname.startsWith("/t/");

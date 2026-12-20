@@ -366,7 +366,7 @@ export function WhatsAppTemplatePicker({
             ) : (
               <>
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>24h window closed. Only approved templates can be sent.</span>
+                <span>They haven't written in 24 hours, so WhatsApp allows only these ready (approved) messages. When they reply, you can type again.</span>
               </>
             )}
           </div>

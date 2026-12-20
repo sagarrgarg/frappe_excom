@@ -38,7 +38,7 @@ export function ReplyVia({ accounts, value, onChange, window: win, optedOut, onC
     if (value.channel === "whatsapp" && win) {
       return win.window_open
         ? <span className="inline-flex items-center gap-1 text-xs text-ink-3 tabular-nums"><Clock className="size-3.5" />window {formatRemaining(win.hours_remaining)}</span>
-        : <Chip size="sm" accent="amber" label="Template required" title="The 24h session is closed. Send an approved template to reopen it." />;
+        : <Chip size="sm" accent="amber" label="Ready message needed" title="They haven't written in 24 hours: WhatsApp allows only a ready (approved) message until they reply." />;
     }
     if ((value.channel === "instagram" || value.channel === "messenger") && win) {
       return win.window_open

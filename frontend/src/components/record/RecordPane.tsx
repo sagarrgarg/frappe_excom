@@ -278,7 +278,7 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
  */
 function NoConversationYet({ contact, record }: { contact: UnifiedContact; record: ReturnType<typeof useRecordRef>["record"] }) {
   const { setNewOpen, setNewPrefill } = useInbox();
-  const how = `${contact.contactInfo.phone ? "WhatsApp starts with an approved template; " : ""}${contact.contactInfo.email ? "email can be written directly." : ""}`;
+  const how = `${contact.contactInfo.phone ? "WhatsApp starts with a ready (approved) message; " : ""}${contact.contactInfo.email ? "email can be written directly." : ""}`;
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-crayon-sand-tint" data-empty-chat="1">
       <div className="shrink-0 flex items-center gap-3 px-3 py-2.5 border-b border-border min-w-0">
