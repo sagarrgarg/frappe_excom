@@ -1,3 +1,4 @@
+import { LeadMatches } from "./LeadMatches";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { toast } from "sonner";
@@ -177,6 +178,8 @@ export function ThreadList({ className }: { className?: string }) {
           <EmptyState icon={<InboxIcon />} title="Couldn't load conversations" hint={listError} action={<Button size="sm" variant="primary" onClick={() => refresh()}>Retry</Button>} />
         ) : contacts.length === 0 && folder ? (
           <EmptyState icon={(() => { const F = folderMeta(folder).icon; return <F />; })()} title={folderMeta(folder).empty} hint={filters.q || viewId !== "all" ? "A view or search is narrowing this folder." : undefined} />
+        ) : contacts.length === 0 && filters.q ? (
+          <p className="px-3 py-3 text-xs text-ink-3">No chats match “{filters.q}”.</p>
         ) : contacts.length === 0 ? (
           <EmptyState icon={<InboxIcon />} title="Nothing here" hint="Try another view, clear filters, or start a conversation." action={<Button size="sm" variant="primary" onClick={() => setNewOpen(true)}>New conversation</Button>} />
         ) : (
@@ -186,6 +189,8 @@ export function ThreadList({ className }: { className?: string }) {
             </div>
           ))
         )}
+        {/* Every lead is in the Inbox: a search also lists the leads it found, chat or not. */}
+        {!folder && <LeadMatches q={filters.q || ""} shown={new Set(contacts.map((c) => c.id))} />}
       </div>
     </section>
   );

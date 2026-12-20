@@ -219,7 +219,7 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
       {effectiveTab === "chat" && (
         <>
           {(contact.threads?.length ?? 0) === 0 && !archived ? (
-            <NoConversationYet contact={contact} />
+            <NoConversationYet contact={contact} record={record} />
           ) : (
           <MessageFeed
             contact={contact}
@@ -273,13 +273,24 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
 }
 
 
-/** A lead / contact with no conversation yet: the chat tab offers to start one (WhatsApp template or email). */
-function NoConversationYet({ contact }: { contact: UnifiedContact }) {
+/**
+ * A lead / contact with no chat yet: the same window, in the sand colour every empty chat has, with the
+ * notes about them (from Desk too) and the one thing to do next, start the conversation.
+ */
+function NoConversationYet({ contact, record }: { contact: UnifiedContact; record: ReturnType<typeof useRecordRef>["record"] }) {
   const { setNewOpen, setNewPrefill } = useInbox();
+  const how = `${contact.contactInfo.phone ? "WhatsApp starts with an approved template; " : ""}${contact.contactInfo.email ? "email can be written directly." : ""}`;
   return (
-    <div className="flex-1 min-h-0 flex items-center justify-center p-6">
-      <EmptyState icon={<MessageSquarePlus />} title="No conversation yet" hint={`${contact.contactInfo.phone ? "WhatsApp needs an approved template for the first message; " : ""}${contact.contactInfo.email ? "email can be sent directly. " : ""}Details, Tasks and Notes work without a chat.`}
-        action={<Button size="sm" variant="primary" onClick={() => { setNewPrefill({ name: contact.id, display_name: contact.contactName, primary_phone: contact.contactInfo.phone || "", primary_email: contact.contactInfo.email || "", primary_whatsapp: contact.contactInfo.phone || "" }); setNewOpen(true); }}><MessageSquarePlus />Start conversation</Button>} />
+    <div className="flex-1 min-h-0 flex flex-col bg-crayon-sand-tint" data-empty-chat="1">
+      <div className="shrink-0 flex items-center gap-3 px-3 py-2.5 border-b border-border min-w-0">
+        <MessageSquarePlus className="size-5 text-crayon-sand-text shrink-0" />
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-medium text-crayon-sand-text">No chat yet with {contact.contactName}</p>
+          {how && <p className="text-xs text-ink-3 truncate">{how}</p>}
+        </div>
+        <Button size="sm" variant="primary" onClick={() => { setNewPrefill({ name: contact.id, display_name: contact.contactName, primary_phone: contact.contactInfo.phone || "", primary_email: contact.contactInfo.email || "", primary_whatsapp: contact.contactInfo.phone || "" }); setNewOpen(true); }}><MessageSquarePlus />Start chat</Button>
+      </div>
+      <div className="flex-1 min-h-0 bg-surface"><NotesTab record={record} identityId={contact.id} /></div>
     </div>
   );
 }

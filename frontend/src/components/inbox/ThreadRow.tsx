@@ -129,7 +129,8 @@ export const ThreadRow = memo(function ThreadRow({ c, selected, onOpen, actions,
       data-thread-row
       data-id={c.id}
       data-detail={detail}
-      className={cn("border-b border-border", selected && "border-l-crayon-blue-base")}
+      className={cn("border-b border-border", selected && "border-l-crayon-blue-base", !c.lastMessage && !selected && "bg-crayon-sand-tint")}
+      data-empty-chat={c.lastMessage ? undefined : "1"}
       title={`${c.contactName}${c.contactInfo.company ? " · " + c.contactInfo.company : ""}\n${formatServerTime(c.timestamp)}`}
     >
       <div className="relative shrink-0">
@@ -155,7 +156,7 @@ export const ThreadRow = memo(function ThreadRow({ c, selected, onOpen, actions,
           {ownerDisabled
             ? <span className="text-xs text-crayon-amber-text shrink-0" title={`Assignee ${c.assignedTo?.name} is disabled`}>Owner disabled</span>
             : someoneElse && <span className="text-xs text-ink-3 truncate max-w-[40%] shrink-0" title={`Assigned to ${someoneElse}`}>{someoneElse.split(" ")[0]}:</span>}
-          <span className={cn("truncate text-xs min-w-0", unread ? "text-ink-1" : "text-ink-3", !c.lastMessage && "italic")}>{c.lastMessage ? previewOf(c.lastMessage) : "No messages yet"}</span>
+          <span className={cn("truncate text-xs min-w-0", unread ? "text-ink-1" : "text-ink-3", !c.lastMessage && "italic")}>{c.lastMessage ? previewOf(c.lastMessage) : "No chat yet"}</span>
           <span className="t2-hide ml-auto flex items-center gap-1 shrink-0">
             {c.tags?.slice(0, 4).map((t) => <span key={t.tag} className="size-2 rounded-full" style={{ backgroundColor: t.color }} title={t.tag_name} />)}
             {c.broadcastDeliveryStatus && <Badge accent={c.broadcastDeliveryStatus === "Failed" ? "rose" : c.broadcastDeliveryStatus === "Sent" ? "green" : "amber"}>{c.broadcastDeliveryStatus}</Badge>}

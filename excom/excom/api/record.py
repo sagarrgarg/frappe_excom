@@ -317,3 +317,57 @@ def add_identity_note(omni_identity: str, content: str, thread: str = "") -> dic
 	_check_identity_access(omni_identity)
 	from excom.excom.services.notes import add_note
 	return add_note(omni_identity, content, thread or None)
+
+
+# ── every lead in the Inbox (2026-12-20) ─────────────────────────────────────
+
+
+def _lead_identity(lead: str) -> str | None:
+	return (frappe.db.get_value("Omni Identity Link", {"linked_doctype": "Lead", "linked_name": lead}, "parent")
+		or frappe.db.get_value("Lead", lead, "omni_identity") or None)
+
+
+@frappe.whitelist()
+def search_leads(q: str = "", limit: int = 20) -> list:
+	"""Leads matching a name, company, email or number, chat or not, for the Inbox search. Only leads the user
+	may read (Lead permission and Excom's visibility rules). Two characters at least."""
+	_check_excom_access()
+	q = (q or "").strip()
+	if len(q) < 2:
+		return []
+	digits = "".join(ch for ch in q if ch.isdigit())
+	like = f"%{q}%"
+	ors = [["lead_name", "like", like], ["company_name", "like", like], ["email_id", "like", like]]
+	if len(digits) >= 5:
+		ors += [[f, "like", f"%{digits}%"] for f in ("mobile_no", "phone", "whatsapp_no")]
+	rows = frappe.get_list("Lead", or_filters=ors, fields=["name", "lead_name", "company_name", "mobile_no", "email_id",
+		"status", "lead_owner", "modified"], order_by="modified desc", limit_page_length=min(int(limit or 20), 50))
+	ids = {r.name: _lead_identity(r.name) for r in rows}
+	with_chat = set(frappe.get_all("Excom Thread", {"omni_identity": ["in", [i for i in ids.values() if i] or [""]]},
+		pluck="omni_identity", distinct=True))
+	return [{"lead": r.name, "title": r.lead_name or r.company_name or r.name, "company": r.company_name or "",
+		"phone": r.mobile_no or "", "email": r.email_id or "", "status": r.status, "lead_owner": r.lead_owner or "",
+		"lead_owner_name": frappe.utils.get_fullname(r.lead_owner) if r.lead_owner else "",
+		"omni_identity": ids[r.name], "has_chat": bool(ids[r.name] and ids[r.name] in with_chat)} for r in rows]
+
+
+@frappe.whitelist(methods=["POST"])
+def open_lead(lead: str) -> str:
+	"""The contact record to open a lead in the Inbox. An old lead without one gets one now (the same way a new
+	lead does on insert); a converted lead opens as its customer's."""
+	_check_excom_access()
+	if not frappe.has_permission("Lead", "read", lead):
+		frappe.throw(_("You cannot open this lead."), frappe.PermissionError)
+	found = _lead_identity(lead)
+	if found and frappe.db.exists("Omni Identity", found):
+		return found
+	from excom.excom.services.identity_sync import sync_single_lead
+
+	made = sync_single_lead(lead) or _lead_identity(lead)
+	if not made:
+		customer = frappe.db.get_value("Customer", {"lead_name": lead}, "name")
+		made = customer and frappe.db.get_value("Omni Identity Link", {"linked_doctype": "Customer", "linked_name": customer}, "parent")
+	if not made:
+		frappe.throw(_("This lead has no phone number or email to open a chat with."))
+	frappe.db.commit()
+	return made
