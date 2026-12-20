@@ -3,6 +3,10 @@ One notes model. A note — typed in the chat as an internal note or in the Note
 `Comment` on the party's record: the open Lead / Opportunity / Customer when there is one, otherwise the
 conversation thread. Desk shows the same comment on the same document. The chat feed and the Notes
 tab both read from here, so there is one owner doctype and nothing to keep in sync.
+
+Read side (2026-12-20): salespeople also write in the Notes section of a Lead or Opportunity in Desk
+(child table `notes`, doctype CRM Note). Those are read too, and from every record linked to the person,
+open or not: a converted Lead's notes are still the history of the customer.
 """
 
 import frappe
@@ -52,33 +56,72 @@ def targets_for_identity(omni_identity: str) -> list[tuple[str, str]]:
 	return out
 
 
-def list_notes(omni_identity: str, limit: int = 100) -> list[dict]:
+def _notes_field(doctype: str) -> str | None:
+	"""The Table field holding CRM Notes on this doctype (Lead, Opportunity, Prospect in ERPNext), if any."""
+	if not frappe.db.exists("DocType", "CRM Note"):
+		return None
+	return next((f.fieldname for f in frappe.get_meta(doctype).get_table_fields() if f.options == "CRM Note"), None)
+
+
+def desk_notes(dt: str, name: str, since=None, limit: int = 200) -> list[dict]:
+	"""Notes typed in the Notes section of the record in Desk, as note rows (oldest first)."""
+	field = _notes_field(dt)
+	if not field:
+		return []
+	filters = {"parenttype": dt, "parent": name, "parentfield": field}
+	if since:
+		filters["added_on"] = [">=", since]
+	out = []
+	for n in frappe.get_all("CRM Note", filters=filters, fields=["name", "note", "added_by", "added_on", "creation"],
+			order_by="added_on asc", limit=limit, ignore_permissions=True):  # fmt: skip
+		if not frappe.utils.strip_html(n.note or "").strip():
+			continue
+		user = n.added_by or "Administrator"
+		out.append({"name": f"crmnote:{n.name}", "content": n.note, "comment_email": user,
+			"comment_by": frappe.utils.get_fullname(user), "owner": user, "creation": str(n.added_on or n.creation),
+			"on_doctype": dt, "on_name": name})
+	return out
+
+
+def _comments(dt: str, name: str, since=None, limit: int = 200) -> list[dict]:
+	filters = {"reference_doctype": dt, "reference_name": name, "comment_type": "Comment"}
+	if since:
+		filters["creation"] = [">=", since]
+	return [_row(c, dt, name) for c in frappe.get_all("Comment", filters=filters,
+		fields=["name", "content", "comment_email", "comment_by", "owner", "creation"], limit=limit, ignore_permissions=True)]
+
+
+def party_notes(omni_identity: str, since=None, limit: int = 200) -> list[dict]:
+	"""Every note about the person: comments and Desk Notes on every linked record (open or not), the
+	threads and the identity. Newest first."""
 	rows: list[dict] = []
 	for dt, name in targets_for_identity(omni_identity):
-		if not frappe.db.exists("DocType", dt):
+		if not frappe.db.exists("DocType", dt) or not frappe.db.exists(dt, name):
 			continue
-		for c in frappe.get_all("Comment", filters={"reference_doctype": dt, "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "comment_email", "comment_by", "owner", "creation"], limit=limit, ignore_permissions=True):
-			rows.append(_row(c, dt, name))
+		rows += _comments(dt, name, since, limit) + desk_notes(dt, name, since, limit)
 	rows.sort(key=lambda r: r["creation"], reverse=True)
 	return rows[:limit]
 
 
+def list_notes(omni_identity: str, limit: int = 100) -> list[dict]:
+	return party_notes(omni_identity, limit=limit)
+
+
 def feed_notes(thread_id: str, since=None) -> list[dict]:
-	"""Notes rendered inside a conversation: comments on the thread and on the party's open record."""
+	"""Notes rendered inside a conversation: everything party_notes finds for its person (or, with no
+	person, the thread's own comments), shaped as internal messages."""
 	oi = frappe.db.get_value("Excom Thread", thread_id, "omni_identity")
-	targets = [("Excom Thread", thread_id)]
-	if oi:
-		targets += [(r.doctype, r.name) for r in gw.find_open_records_for_identity(oi)]
-		targets.append(("Omni Identity", oi))
-	out = []
-	for dt, name in targets:
-		f = {"reference_doctype": dt, "reference_name": name, "comment_type": "Comment"}
-		if since:
-			f["creation"] = [">=", since]
-		for c in frappe.get_all("Comment", filters=f, fields=["name", "content", "comment_email", "comment_by", "owner", "creation"], limit=200, ignore_permissions=True):
-			out.append({
-				"name": f"cmt:{c.name}", "thread": thread_id, "direction": "Outbound", "message_type": "Text", "content_text": frappe.utils.strip_html((c.content or "").replace("<br>", "\n")),
-				"content_html": c.content, "delivery_status": "Read", "is_internal": 1, "created_by_user": c.comment_email or c.owner, "sender_name": c.comment_by or frappe.utils.get_fullname(c.owner),
-				"creation": str(c.creation), "provider_timestamp": str(c.creation), "note_on": {"doctype": dt, "name": name}, "media_file": None, "reactions": {}, "reply_to": None,
-			})
-	return out
+	rows = party_notes(oi, since) if oi else _comments("Excom Thread", thread_id, since)
+	return [as_feed_message(r, thread_id) for r in rows]
+
+
+def as_feed_message(r: dict, thread_id: str | None = None) -> dict:
+	key = r["name"] if str(r["name"]).startswith("crmnote:") else f"cmt:{r['name']}"
+	return {
+		"name": key, "thread": thread_id, "direction": "Outbound", "message_type": "Text",
+		"content_text": frappe.utils.strip_html((r.get("content") or "").replace("<br>", "\n").replace("</p>", "</p>\n")).strip(),
+		"content_html": r.get("content"), "delivery_status": "Read", "is_internal": 1,
+		"created_by_user": r.get("comment_email") or r.get("owner"), "sender_name": r.get("comment_by") or frappe.utils.get_fullname(r.get("owner")),
+		"creation": r["creation"], "provider_timestamp": r["creation"], "note_on": {"doctype": r["on_doctype"], "name": r["on_name"]},
+		"media_file": None, "reactions": {}, "reply_to": None,
+	}

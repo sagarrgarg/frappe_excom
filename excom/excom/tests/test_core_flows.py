@@ -371,6 +371,32 @@ class TestNotesUnified(_Base):
 		internal = [m for m in feed if m.get("is_internal")]
 		self.assertEqual(len(internal), 2); self.assertEqual(internal[0]["note_on"]["doctype"], "Lead")
 
+	def test_notes_from_the_lead_notes_section_and_closed_records_show_in_the_chat(self):
+		"""Salespeople write in the Lead's Notes section in Desk (CRM Note); a converted Lead's notes still matter."""
+		from excom.excom.api.chat import get_messages
+		from excom.excom.api.record import get_identity_notes
+		oi = _mk_identity("QA Desk Note Person", "+919900000798")
+		lead = frappe.get_doc({"doctype": "Lead", "first_name": "QA Desk Note Person", "mobile_no": "+919900000798", "status": "Lead"}).insert(ignore_permissions=True)
+		lead.append("notes", {"note": "<div class='ql-editor read-mode'><p>Catalogue shared</p></div>", "added_by": "Administrator", "added_on": "2026-11-01 10:00:00"})
+		lead.save(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Comment", "comment_type": "Comment", "reference_doctype": "Lead", "reference_name": lead.name,
+			"content": "he will visit and then order", "comment_email": "Administrator"}).insert(ignore_permissions=True)
+		frappe.db.set_value("Lead", lead.name, "status", "Converted")
+		doc = frappe.get_doc("Omni Identity", oi.name)
+		if not any(l.linked_doctype == "Lead" and l.linked_name == lead.name for l in doc.linked_entities):
+			doc.append("linked_entities", {"linked_doctype": "Lead", "linked_name": lead.name}); doc.save(ignore_permissions=True)
+		t = _mk_thread(oi.name, key="qa-note-desk")
+		feed = [m for m in get_messages(t.name)["messages"] if m.get("is_internal")]
+		texts = [m["content_text"].strip() for m in feed]
+		self.assertIn("Catalogue shared", texts)
+		self.assertIn("he will visit and then order", texts)
+		desk = next(m for m in feed if m["content_text"].strip() == "Catalogue shared")
+		self.assertEqual((desk["note_on"]["doctype"], desk["note_on"]["name"]), ("Lead", lead.name))
+		self.assertTrue(desk["creation"].startswith("2026-11-01 10:00"))
+		tab = [frappe.utils.strip_html(n["content"]).strip() for n in get_identity_notes(oi.name)]
+		self.assertIn("Catalogue shared", tab)
+		self.assertIn("he will visit and then order", tab)
+
 	def test_customer_message_reopens_closed_chat(self):
 		from excom.excom.api.record import close_conversation
 		from excom.excom.services.thread_service import ingest_inbound_message
