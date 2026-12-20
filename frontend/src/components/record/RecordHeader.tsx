@@ -9,7 +9,8 @@ import { useSoftphoneContext } from "../voice/SoftphoneProvider";
 import type { Accent } from "../primitives/Chip";
 
 /** Actions worth a visible icon once the pane is wide enough (≥ 720 px); the rest stay under ⋯. */
-const PROMOTED = ["transfer", "tags", "assign", "classify", "promote", "convert", "tocust", "quote", "close", "unarchive"];
+// Two at most, in practice: the lead's next step and Close. Everything else is one tap away in ⋯.
+const PROMOTED = ["promote", "convert", "tocust", "quote", "close", "unarchive"];
 const EXPLAIN: Record<string, string> = {
   transfer: "Move this conversation to another team or person. Logged in Activity.",
   tags: "Add or remove tags; filter the inbox by tag:name.",
@@ -83,7 +84,7 @@ export function RecordHeader({ contact, record, onBack, showBack, menuGroups, on
       {/* Renders nothing unless the conversation is on a WhatsApp number with calling. */}
       <WhatsAppCallButton threads={contact.threads} displayName={contact.contactName} size={narrow ? "icon" : "md"} label={narrow ? "" : undefined} />
       {detailsToggleVisible && (
-        <Button variant="ghost" size="icon" aria-label="Toggle details (⌘.)" title="Details  ⌘." onClick={onToggleDetails}><PanelRight /></Button>
+        <Button variant="ghost" size="icon" aria-label="Show or hide their profile (⌘.)" title="Profile  ⌘." onClick={onToggleDetails}><PanelRight /></Button>
       )}
       {promoted.length > 0 && (
         <div className="flex items-center gap-0.5 shrink-0" role="toolbar" aria-label="Conversation actions">

@@ -155,15 +155,9 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
 
   const all = (fn: (id: string) => Promise<unknown>) => Promise.all(threadIds.map(fn));
   const unread = contact.totalUnreadCount > 0;
+  // Grouped by job (2026-12-20): the lead's next step, the chat, more, then closing it. "Details" was the
+  // header's profile button twice, and "Archive without outcome" was Close without saying how it ended.
   const menuGroups: MenuGroup[] = [
-    [
-      { id: "transfer", label: "Transfer…", icon: <ArrowRightLeft />, onSelect: () => setTransferOpen(true) },
-      { id: "tags", label: "Tags…", icon: <Tag />, onSelect: () => setTagsOpen(true) },
-      { id: "assign", label: "Assign to me", icon: <UserPlus />, shortcut: "a", onSelect: async () => { try { await all((id) => assignCall({ thread_id: id })); toast.success("Assigned to you"); refreshThreads(); } catch (err) { toastError(err, "Failed"); } } },
-      { id: "ai", label: "AI assist", icon: <Sparkles />, onSelect: () => setTab("ai") },
-      { id: "activity", label: "Activity log", icon: <History />, onSelect: () => setTab("activity") },
-      { id: "details", label: "Details", icon: <PanelRight />, shortcut: "⌘.", onSelect: () => setDetailsOpen(true) },
-    ],
     [
       ...(!crmPrimary ? [{ id: "promote", label: "Promote to Lead", icon: <UserPlus2 />, onSelect: async () => { const r = await crm.promoteThread(via?.id || contact.activeAccountId); if (r) setTab("details"); } }] : []),
       ...(crmPrimary?.doctype === "Lead" ? [{ id: "classify", label: crmPrimary.customer_type ? `Classify (${crmPrimary.customer_type})` : "Classify lead…", icon: <Tags />, onSelect: () => setClassifyOpen(true) }] : []),
@@ -172,8 +166,15 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
       ...(crmPrimary?.doctype === "Opportunity" ? [{ id: "quote", label: "Create Quotation (Desk)", icon: <ArrowUpRight />, onSelect: async () => { const r: any = await crm.convert(crmPrimary, "Quotation"); if (r?.message?.ref) window.open(deskUrl(r.message.ref.doctype, r.message.ref.name), "_blank"); } }] : []),
     ],
     [
+      { id: "assign", label: "Assign to me", icon: <UserPlus />, shortcut: "a", onSelect: async () => { try { await all((id) => assignCall({ thread_id: id })); toast.success("Assigned to you"); refreshThreads(); } catch (err) { toastError(err, "Failed"); } } },
+      { id: "transfer", label: "Transfer…", icon: <ArrowRightLeft />, onSelect: () => setTransferOpen(true) },
+      { id: "tags", label: "Tags…", icon: <Tag />, onSelect: () => setTagsOpen(true) },
       { id: "read", label: unread ? "Mark as read" : "Mark as unread", icon: unread ? <EyeOff /> : <Eye />, onSelect: async () => { await all((id) => (unread ? markRead : markUnread)({ thread_id: id })); refreshThreads(); } },
       { id: "lane", label: laneOther ? "Move to inbox" : "Move to Other", icon: laneOther ? <Inbox /> : <MailMinus />, hint: laneOther ? "New mail from them stays in the inbox" : "Newsletters and notifications: out of the inbox and its count", onSelect: async () => { try { await laneCall({ thread_ids: JSON.stringify(threadIds), lane: laneOther ? "" : "Other" }); toast.success(laneOther ? "Moved to the inbox" : "Moved to Other"); refreshThreads(); } catch (err) { toastError(err, "Could not move it"); } } },
+    ],
+    [
+      { id: "activity", label: "Activity log", icon: <History />, onSelect: () => setTab("activity") },
+      { id: "ai", label: "AI assist", icon: <Sparkles />, onSelect: () => setTab("ai") },
       { id: "copy", label: "Copy contact", icon: <Copy />, onSelect: () => navigator.clipboard?.writeText(contact.contactInfo.phone || contact.contactInfo.email || contact.contactName).then(() => toast.success("Copied")) },
       { id: "desk", label: "Open in Desk", icon: <ExternalLink />, onSelect: () => window.open(record ? deskUrl(record.doctype, record.name) : deskUrl("Omni Identity", contact.id), "_blank") },
     ],
@@ -181,7 +182,6 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
       archived
         ? { id: "unarchive", label: "Reopen", icon: <ArchiveRestore />, onSelect: async () => { try { await reopenCall({ omni_identity: contact.id }); toast.success("Reopened — back in the inbox"); refreshThreads(); } catch (err) { try { await all((id) => unarchiveCall({ thread_id: id })); refreshThreads(); } catch { toastError(err, "Failed"); } } } }
         : { id: "close", label: "Close…", icon: <Archive />, shortcut: "e", onSelect: () => setCloseOpen(true) },
-      ...(!archived ? [{ id: "archive", label: "Archive without outcome", icon: <Archive />, onSelect: async () => { try { await all((id) => archiveCall({ thread_id: id })); toast.success("Archived"); closeRecord(); refreshThreads(); } catch (err) { toastError(err, "Failed"); } } }] : []),
       ...(waThread && waBlock?.message?.whatsapp ? [waBlock.message.blocked
         ? { id: "wa-unblock", label: "Unblock on WhatsApp", icon: <ShieldCheck />, onSelect: async () => { try { await waUnblockCall({ thread_id: waThread }); toast.success("Unblocked on WhatsApp"); void mutateWaBlock(); } catch (err) { toastError(err, "Could not unblock"); } } }
         : { id: "wa-block", label: "Block on WhatsApp", icon: <Ban />, danger: true, hint: "Only someone who wrote in the last 24 hours", onSelect: async () => { if (!window.confirm("Block this person on WhatsApp? They will not be able to message or call this number, and you will not be able to message them.")) return; try { await waBlockCall({ thread_id: waThread }); toast.success("Blocked on WhatsApp"); void mutateWaBlock(); } catch (err) { toastError(err, "Could not block"); } } }] : []),
@@ -200,12 +200,12 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
   const segments = [
     { value: "chat" as Tab, label: "Chat", icon: <MessageSquare /> },
     { value: "tasks" as Tab, label: "Tasks", icon: <ListTodo />, count: openTasks.length },
-    { value: "notes" as Tab, label: "Notes", icon: <StickyNote /> },
-    { value: "details" as Tab, label: "Details", icon: crmPrimary ? <Tags /> : <Lock />, disabled: false, hint: crmPrimary ? `${crmPrimary.doctype} ${crmPrimary.name}` : "No CRM record yet — Promote to Lead from ⋯" },
+    { value: "details" as Tab, label: crmPrimary ? crmPrimary.doctype : "Lead", icon: crmPrimary ? <Tags /> : <Lock />, disabled: false, hint: crmPrimary ? `${crmPrimary.doctype} ${crmPrimary.name}` : "No lead yet — Promote to Lead from ⋯" },
     ...(tab === "activity" ? [{ value: "activity" as Tab, label: "Activity", icon: <History /> }] : []),
     ...(tab === "ai" ? [{ value: "ai" as Tab, label: "AI", icon: <Sparkles /> }] : []),
   ];
-  const effectiveTab: Tab = tab;
+  // Notes are in the chat now (Desk notes too); an old ?tab=notes link opens the chat.
+  const effectiveTab: Tab = tab === "notes" ? "chat" : tab;
 
   return (
     <section aria-label={`Conversation with ${contact.contactName}`} className="flex-1 min-w-0 min-h-0 flex flex-col bg-surface">
@@ -251,7 +251,6 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
         </>
       )}
       {effectiveTab === "tasks" && <div className="flex-1 min-h-0"><TasksTab record={record} /></div>}
-      {effectiveTab === "notes" && <div className="flex-1 min-h-0"><NotesTab record={record} identityId={contact.id} /></div>}
       {effectiveTab === "activity" && <div className="flex-1 min-h-0 overflow-y-auto"><ActivityTab record={record} threadIds={threadIds} messages={messages} /></div>}
       {effectiveTab === "details" && <div className="flex-1 min-h-0"><DetailsTab refr={crmPrimary ? { doctype: crmPrimary.doctype, name: crmPrimary.name } : null} onChanged={refreshCrm} /></div>}
       {effectiveTab === "ai" && <div className="flex-1 min-h-0"><AIAssistantDrawer isOpen onClose={() => setTab("chat")} contactName={contact.contactName} threadId={via?.id || contact.activeAccountId} embedded onUseSuggestion={(t) => { setTab("chat"); setPendingText(t); }} /></div>}
