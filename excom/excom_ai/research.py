@@ -696,6 +696,12 @@ SAME_COMPANY = 0.88  # how alike two names must be, legal forms and accents asid
 NAME_NOISE = {"sa", "sac", "saa", "sas", "sae", "srl", "sl", "sab", "spa", "sociedad", "anonima", "cv", "rl", "ltd", "ltda",
 	"limited", "llc", "inc", "corp", "corporation", "co", "company", "cia", "compania", "gmbh", "eirl", "plc", "pvt", "private",
 	"tov", "ooo", "llp", "jsc", "pjsc", "cong", "ty", "tnhh", "de", "del", "la", "las", "los", "el", "y", "e", "and", "the", "of"}
+# trade words that, alone, name no one company: "Enterprises Pvt Ltd" or "Multi Center" is no search worth a credit
+GENERAL_WORDS = {"enterprises", "enterprise", "trading", "traders", "import", "imports", "importadora", "importaciones",
+	"export", "exports", "comercial", "comercializadora", "distribuidora", "distribuciones", "distributors", "store", "stores",
+	"shop", "tienda", "tiendas", "group", "grupo", "international", "internacional", "global", "industrias", "industries",
+	"services", "servicios", "center", "centre", "centro", "multi", "general", "corporacion", "inversiones",
+	"negocios", "business", "solutions", "soluciones", "world", "mundo", "products", "productos", "pvt"}
 # pages that are not the company's own website
 NOT_A_WEBSITE = {"facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com", "tiktok.com",
 	"google.com", "wa.me", "whatsapp.com", "blogspot.com", "wixsite.com", "wordpress.com", "amazon.com", "mercadolibre.com",
@@ -741,6 +747,31 @@ def pick_website(name: str, found: list[dict]) -> tuple[dict | None, str]:
 	return close[0][1], ""
 
 
+def distinctive(name: str | None) -> bool:
+	"""Does the name have a word of its own (three letters or more, not a trade word) to search Apollo by?"""
+	return any(len(w) >= 3 and w not in GENERAL_WORDS for w in _name_words(name))
+
+
+def _before_paying(company) -> tuple[str | None, str | None]:
+	"""Why this company needs no paid lookup: (outcome, note) or (None, None). An existing customer of the same
+	name is excluded; a name that is too general, or the same name in the same country already looked up, is
+	not looked up again."""
+	if not distinctive(company.company_name):
+		return "general", _("Website: the name is too general to look up in Apollo; add the website by hand.")
+	words = _name_words(company.company_name)
+	for c in frappe.get_all("Customer", {"disabled": 0}, ["name", "customer_name"]):
+		if _name_words(c.customer_name) == words:
+			exclude(company, "Existing customer", c.name)
+			return "customer", _("An existing customer: {0}.").format(c.name)
+	for other in frappe.get_all("Excom AI Company", {"agent": company.agent, "country": company.country,
+			"name": ["!=", company.name], "website_lookup": ["in", ("Found", "Not found")]},
+			["name", "company_name", "domain", "website_lookup"]):  # fmt: skip
+		if _name_words(other.company_name) == words:
+			return "same", _("Website: the same company as {0}, already looked up ({1}).").format(
+				other.company_name, other.domain or _("no website found"))
+	return None, None
+
+
 def _note(company, line: str) -> str:
 	return "\n".join(x for x in ((company.research_notes or "").strip(), line) if x)[:5000]
 
@@ -756,16 +787,29 @@ def find_website(task, agent) -> str:
 		return _("{0}: nothing to look up").format(company.company_name)
 	if company.website_lookup in ("Found", "Not found"):
 		return _("{0}: website already looked up").format(company.company_name)
+	why, note = _before_paying(company)
+	if why:
+		values = {"website_checked_on": now_datetime(), "research_notes": _note(company, note)}
+		if why != "customer":
+			values["website_lookup"] = "Not found"
+		company.db_set(values, update_modified=False)
+		return _("{0}: not looked up: {1}").format(company.company_name, note)
 	company.db_set({"website_lookup": "Refused", "website_checked_on": now_datetime()}, update_modified=False)
 	frappe.db.commit()  # a crash after this is tried again the next day, not on every tick
 	try:
 		found = tools.use("apollo", "find_company", name=company.company_name, country=company.country, cost=APOLLO_CREDIT)
-	except Exception as e:
-		if not isinstance(e, tools.ToolRefused):
-			frappe.log_error(title="Excom AI: Apollo company search failed", message=frappe.get_traceback())
-		company.db_set("research_notes", _note(company, _("Website: Apollo did not answer ({0}); tried again tomorrow.")
+	except tools.ToolRefused as e:
+		# refused before Apollo was asked (budget spent, no key, too many calls): nothing paid, tried again tomorrow
+		company.db_set("research_notes", _note(company, _("Website: Apollo refused ({0}); tried again tomorrow.")
 			.format(str(e)[:200])), update_modified=False)
-		return _("{0}: Apollo did not answer: {1}").format(company.company_name, str(e)[:200])
+		return _("{0}: Apollo refused: {1}").format(company.company_name, str(e)[:200])
+	except Exception as e:
+		# Apollo was asked and failed: it may have charged, so the company is not asked about again
+		frappe.log_error(title="Excom AI: Apollo company search failed", message=frappe.get_traceback())
+		company.db_set({"website_lookup": "Not found", "research_notes": _note(company, _(
+			"Website: Apollo failed ({0}); not asked again. Add the website by hand.").format(str(e)[:200]))},
+			update_modified=False)  # fmt: skip
+		return _("{0}: Apollo failed: {1}").format(company.company_name, str(e)[:200])
 	pick, why = pick_website(company.company_name, found)
 	if pick:
 		other = frappe.db.get_value("Excom AI Company", {"domain": pick["domain"], "name": ["!=", company.name]}, "company_name")
@@ -780,6 +824,13 @@ def find_website(task, agent) -> str:
 			_("Website {0} found by Apollo (listed there as {1}).").format(pick["domain"], pick.get("name") or "?"))},
 		update_modified=False)  # fmt: skip
 	return _("{0}: website {1} found by Apollo").format(company.company_name, pick["domain"])
+
+
+def apollo_budget() -> float:
+	"""Apollo's monthly budget (USD). Websites are looked up only under one: credits are never spent unbounded."""
+	from frappe.utils import flt
+
+	return flt(frappe.db.get_value("Excom AI Tool", "apollo", "monthly_budget"))
 
 
 def _website_waiting(agent_name: str, limit: int | None = None, count: bool = False):
@@ -823,7 +874,7 @@ def plan(agent) -> list[dict]:
 				"fit_score": [">=", FIT_FOR_CONTACTS], "contacts_checked_on": ["is", "set"],
 				"people_checked_on": ["is", "not set"], "domain": ["is", "set"]}, pluck="name", limit=PER_TICK["find_people"]):
 			specs.append({"kind": "find_people", "subject": ("Excom AI Company", c)})
-	if tools.available("apollo"):
+	if tools.available("apollo") and apollo_budget() > 0:
 		for c in _website_waiting(agent.name, PER_TICK["find_website"]):
 			specs.append({"kind": "find_website", "subject": ("Excom AI Company", c)})
 	since = add_days(now_datetime(), -30)
@@ -850,6 +901,7 @@ def summary(agent_name: str) -> dict:
 			SUM(IFNULL(domain, '') = '' AND IFNULL(fit_score, 0) < %s AND status NOT IN ('Excluded', 'Promoted'))
 		FROM `tabExcom AI Company` WHERE agent = %s""", (FIT_FOR_CONTACTS, agent_name))[0]
 	websites = {"known": cint(bare[0]), "found": cint(bare[1]), "not_found": cint(bare[2]), "skipped": cint(bare[3]),
-		"waiting": _website_waiting(agent_name, count=True), "apollo": tools.available("apollo")}
+		"waiting": _website_waiting(agent_name, count=True), "apollo": tools.available("apollo"),
+		"budget": apollo_budget() > 0}
 	return {"companies": by_status, "people": people, "linkedin_only": cint(linkedin_only),
 		"total": cint(sum(by_status.values())), "websites": websites}

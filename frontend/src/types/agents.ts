@@ -346,6 +346,8 @@ export interface WebsiteCounts {
   waiting: number;
   skipped: number;
   apollo: boolean;
+  /** Apollo has a monthly budget: lookups run only under one. */
+  budget?: boolean;
 }
 
 export interface ResearchSummary {

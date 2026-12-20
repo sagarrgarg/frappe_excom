@@ -395,7 +395,21 @@ class TestFindPeople(FrappeTestCase):
 
 	# ── find the website (2026-12-20: 410 of Kiara's 430 Volza companies had none) ──
 
+	def apollo_budget(self, budget):
+		"""Lookups need a monthly budget on Apollo: the record is made or set here, and put back after."""
+		if not frappe.db.exists("Excom AI Tool", "apollo"):
+			frappe.get_doc({"doctype": "Excom AI Tool", "tool_key": "apollo", "label": "Apollo", "tier": "paid"}).insert(
+				ignore_permissions=True)
+			self.addCleanup(frappe.delete_doc, "Excom AI Tool", "apollo", force=True, ignore_permissions=True)
+		else:
+			before = frappe.db.get_value("Excom AI Tool", "apollo", "monthly_budget")
+			self.addCleanup(frappe.db.set_value, "Excom AI Tool", "apollo", "monthly_budget", before, update_modified=False)
+		frappe.db.set_value("Excom AI Tool", "apollo", "monthly_budget", budget, update_modified=False)
+
 	def bare(self, agent, name="QA PF Juguetes del Norte SA de CV", **values):
+		if not getattr(self, "_budget_set", False):
+			self.apollo_budget(10)
+			self._budget_set = True
 		values = {"website": None, "status": "Profiled", "fit_score": 55, "contacts_checked_on": None, "country": "Mexico",
 			**values}
 		return self.company(agent, domain=None, company_name=name, **values)
@@ -485,6 +499,66 @@ class TestFindPeople(FrappeTestCase):
 		frappe.db.set_value("Excom AI Company", c.name, "website_checked_on",
 			frappe.utils.add_days(frappe.utils.now_datetime(), -2))
 		self.assertIn(c.name, self.looked_up(a))
+
+	# ── no credit spent where it cannot help ──
+
+	def lookup(self, agent, company):
+		return self.run_now(tasks.add(agent.name, "find_website", subject=("Excom AI Company", company.name)))
+
+	def test_no_lookup_until_apollo_has_a_monthly_budget(self):
+		a = self.agent()
+		c = self.bare(a)
+		self.apollo_budget(0)
+		self.assertNotIn(c.name, self.looked_up(a))
+		self.assertFalse(research.summary(a.name)["websites"]["budget"])
+		self.apollo_budget(10)
+		self.assertIn(c.name, self.looked_up(a))
+
+	def test_a_name_too_general_to_match_is_not_paid_for(self):
+		a = self.agent()
+		c = self.bare(a, name="QA PF Enterprises Pvt Ltd")
+		with patch.object(pt.Apollo, "fake_find_company") as find:
+			out = self.lookup(a, c)
+		find.assert_not_called()
+		self.assertIn("too general", out)
+		self.assertEqual(frappe.db.get_value("Excom AI Company", c.name, "website_lookup"), "Not found")
+
+	def test_the_same_name_in_the_same_country_is_looked_up_once(self):
+		a = self.agent()
+		first = self.bare(a, name="QA PF Juguetes del Norte SA")
+		with self.apollo_finds(("QA PF Juguetes del Norte", "jdn.qa-pf.example")):
+			self.lookup(a, first)
+		again = self.bare(a, name="QA PF JUGUETES DEL NORTE S.A. DE C.V.")
+		with patch.object(pt.Apollo, "fake_find_company") as find:
+			out = self.lookup(a, again)
+		find.assert_not_called()
+		self.assertIn("QA PF Juguetes del Norte SA", out)
+		self.assertEqual(frappe.db.get_value("Excom AI Company", again.name, "website_lookup"), "Not found")
+		elsewhere = self.bare(a, name="QA PF Juguetes del Norte", country="Peru")  # another country: another company
+		self.assertIn(elsewhere.name, self.looked_up(a))
+
+	def test_an_existing_customer_is_left_out_before_any_lookup(self):
+		a = self.agent()
+		customer = frappe.get_doc({"doctype": "Customer", "customer_name": "QA PF Fiestas Lima SAC",
+			"customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}),
+			"territory": frappe.db.get_value("Territory", {"is_group": 0})}).insert(ignore_permissions=True)
+		self.addCleanup(frappe.delete_doc, "Customer", customer.name, force=True, ignore_permissions=True)
+		c = self.bare(a, name="QA PF FIESTAS LIMA S.A.C.", country="Peru")
+		with patch.object(pt.Apollo, "fake_find_company") as find:
+			self.lookup(a, c)
+		find.assert_not_called()
+		row = frappe.db.get_value("Excom AI Company", c.name, ["status", "exclusion_reason", "customer"], as_dict=True)
+		self.assertEqual((row.status, row.exclusion_reason, row.customer), ("Excluded", "Existing customer", customer.name))
+
+	def test_a_call_that_failed_is_not_paid_for_twice(self):
+		a = self.agent()
+		c = self.bare(a)
+		with patch.object(pt.Apollo, "fake_find_company", side_effect=RuntimeError("Apollo: HTTP 500")):
+			out = self.lookup(a, c)
+		self.assertIn("HTTP 500", out)
+		self.assertEqual(frappe.db.get_value("Excom AI Company", c.name, "website_lookup"), "Not found")
+		frappe.db.set_value("Excom AI Company", c.name, "website_checked_on", frappe.utils.add_days(frappe.utils.now_datetime(), -2))
+		self.assertNotIn(c.name, self.looked_up(a))
 
 	def test_the_research_page_counts_websites_in_plain_words(self):
 		a = self.agent()

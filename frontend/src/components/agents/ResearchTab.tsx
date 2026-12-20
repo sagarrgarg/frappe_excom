@@ -83,10 +83,17 @@ function Websites({ w, total }: { w: WebsiteCounts; total: number }) {
         <Stat label="Waiting" value={w.waiting} hint="Still to be looked up, a few every two minutes" />
         <Stat label="Not found" value={w.not_found} hint="Apollo had no clear match; the company's notes say why. Not paid for again." />
       </div>
-      {w.apollo ? (
+      {w.apollo && w.budget === false ? (
+        <p className="text-xs text-crayon-amber-text mt-2">
+          {w.waiting ? `${w.waiting} companies wait for a website. ` : ""}
+          Set a monthly budget on Apollo in <Link to="/admin/ai-setup" className="underline">AI setup</Link> to start looking
+          them up: about one credit each, and never past the budget.
+        </p>
+      ) : w.apollo ? (
         <p className="text-xs text-ink-3 mt-2">
-          Companies without a website are looked up in Apollo by name and country, about one credit each. When a clear match
-          is found, the agent reads the site and goes on to find the buyers there.
+          Companies without a website are looked up in Apollo by name and country, about one credit each, within Apollo's
+          monthly budget. Names too general to match, existing customers and names already looked up cost nothing. When a
+          clear match is found, the agent reads the site and goes on to find the buyers there.
           {w.skipped ? ` ${w.skipped} below the fit bar are left out.` : ""}
         </p>
       ) : (
