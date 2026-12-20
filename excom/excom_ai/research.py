@@ -695,10 +695,12 @@ SAME_COMPANY = 0.88  # how alike two names must be, legal forms and accents asid
 # legal forms and filler words, in the languages of the markets: they never tell two companies apart
 NAME_NOISE = {"sa", "sac", "saa", "sas", "sae", "srl", "sl", "sab", "spa", "sociedad", "anonima", "cv", "rl", "ltd", "ltda",
 	"limited", "llc", "inc", "corp", "corporation", "co", "company", "cia", "compania", "gmbh", "eirl", "plc", "pvt", "private",
-	"tov", "ooo", "llp", "jsc", "pjsc", "cong", "ty", "tnhh", "de", "del", "la", "las", "los", "el", "y", "e", "and", "the", "of"}
+	"tov", "ooo", "llp", "jsc", "pjsc", "cong", "ty", "tnhh", "de", "del", "la", "las", "los", "el", "y", "e", "and", "the", "of",
+	"cerrada", "abierta", "empresa", "individual", "responsabilidad", "limitada"}
 # trade words that, alone, name no one company: "Enterprises Pvt Ltd" or "Multi Center" is no search worth a credit
 GENERAL_WORDS = {"enterprises", "enterprise", "trading", "traders", "import", "imports", "importadora", "importaciones",
-	"export", "exports", "comercial", "comercializadora", "distribuidora", "distribuciones", "distributors", "store", "stores",
+	"export", "exports", "comercial", "comercializadora", "distribuidora", "distribuidor", "distribuciones", "distributors",
+	"store", "stores",
 	"shop", "tienda", "tiendas", "group", "grupo", "international", "internacional", "global", "industrias", "industries",
 	"services", "servicios", "center", "centre", "centro", "multi", "general", "corporacion", "inversiones",
 	"negocios", "business", "solutions", "soluciones", "world", "mundo", "products", "productos", "pvt"}
@@ -717,6 +719,35 @@ def _name_words(name: str | None) -> list[str]:
 	return [w for w in re.split(r"[^a-z0-9]+", plain) if len(w) > 1 and w not in NAME_NOISE]
 
 
+def _plain(word: str) -> str:
+	import unicodedata
+
+	plain = unicodedata.normalize("NFKD", (word or "").lower())
+	return "".join(ch for ch in plain if not unicodedata.combining(ch))
+
+
+def search_name(name: str | None, country: str | None = None) -> str:
+	"""What to ask Apollo's company search for: the name as written, without the legal form, trade words or the
+	country at either end. Apollo keeps only companies whose name contains the text asked for, so "DIMERC PERU SAC"
+	finds nothing where the company is listed as "Dimerc" (prod, 2026-12-21: 13 searches of 13 came back empty).
+	Words inside the name stay ("Juguetes del Norte"), so the text is still part of the name Apollo has."""
+	import re
+
+	drop = NAME_NOISE | GENERAL_WORDS | set(_name_words(country))
+	words = [w for w in re.split(r"[^\w&]+", name or "") if w]
+	while words and (len(words[0]) < 2 or _plain(words[0]) in drop):
+		words.pop(0)
+	while words and (len(words[-1]) < 2 or _plain(words[-1]) in drop):
+		words.pop()
+	return " ".join(words) or (name or "").strip()
+
+
+def _core_words(name: str | None, country: str | None = None) -> list[str]:
+	"""The words a company goes by: its name's words without legal forms, trade words or its country."""
+	drop = GENERAL_WORDS | set(_name_words(country))
+	return [w for w in _name_words(name) if w not in drop]
+
+
 def same_company(a: str | None, b: str | None) -> float:
 	"""How alike two company names are, 0 to 1: legal forms (S.A. de C.V., SAC, Ltd…), accents and punctuation aside.
 	All the words of a name of two words or more found in the other counts as the same company."""
@@ -733,9 +764,19 @@ def same_company(a: str | None, b: str | None) -> float:
 	return round(SequenceMatcher(None, " ".join(wa), " ".join(wb)).ratio(), 3)
 
 
-def pick_website(name: str, found: list[dict]) -> tuple[dict | None, str]:
+def _alike(name: str, other: str | None, country: str | None) -> float:
+	"""same_company, and 0.9 when both go by the same words (trade words and the country aside): "Corporacion Fantasia
+	SAC" is "Fantasia". Not on a name of one short word ("NSF"): too thin to tell two companies apart."""
+	score = same_company(name, other)
+	core = _core_words(name, country)
+	if (len(core) >= 2 or (core and len(core[0]) >= 4)) and core == _core_words(other, country):
+		score = max(score, 0.9)
+	return score
+
+
+def pick_website(name: str, found: list[dict], country: str | None = None) -> tuple[dict | None, str]:
 	"""The one company Apollo found that is clearly this one, or None and why not, in plain words."""
-	scored = sorted(((same_company(name, f.get("name")), f) for f in found or []
+	scored = sorted(((_alike(name, f.get("name"), country), f) for f in found or []
 		if f.get("domain") and f["domain"] not in NOT_A_WEBSITE and f["domain"] not in FREE_MAIL),
 		key=lambda x: -x[0])  # fmt: skip
 	close = [(score, f) for score, f in scored if score >= SAME_COMPANY]
@@ -797,7 +838,8 @@ def find_website(task, agent) -> str:
 	company.db_set({"website_lookup": "Refused", "website_checked_on": now_datetime()}, update_modified=False)
 	frappe.db.commit()  # a crash after this is tried again the next day, not on every tick
 	try:
-		found = tools.use("apollo", "find_company", name=company.company_name, country=company.country, cost=APOLLO_CREDIT)
+		found = tools.use("apollo", "find_company", name=search_name(company.company_name, company.country),
+			country=company.country, cost=APOLLO_CREDIT)
 	except tools.ToolRefused as e:
 		# refused before Apollo was asked (budget spent, no key, too many calls): nothing paid, tried again tomorrow
 		company.db_set("research_notes", _note(company, _("Website: Apollo refused ({0}); tried again tomorrow.")
@@ -810,7 +852,7 @@ def find_website(task, agent) -> str:
 			"Website: Apollo failed ({0}); not asked again. Add the website by hand.").format(str(e)[:200]))},
 			update_modified=False)  # fmt: skip
 		return _("{0}: Apollo failed: {1}").format(company.company_name, str(e)[:200])
-	pick, why = pick_website(company.company_name, found)
+	pick, why = pick_website(company.company_name, found, company.country)
 	if pick:
 		other = frappe.db.get_value("Excom AI Company", {"domain": pick["domain"], "name": ["!=", company.name]}, "company_name")
 		if other:

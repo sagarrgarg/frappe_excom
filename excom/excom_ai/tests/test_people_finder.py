@@ -111,6 +111,36 @@ class TestAdapters(FrappeTestCase):
 		self.assertLess(research.same_company("Tai Loy SA", "Loyalty Partners SA"), 0.88)
 		self.assertLess(research.same_company("Comercial SA", "Comercial Andina SA"), 0.88)  # one common word is not a match
 
+	def test_apollo_is_asked_by_the_name_a_company_goes_by(self):
+		"""Apollo keeps only companies whose name contains the text asked for, so the legal form, trade words and
+		the country at either end of an import record's name make every search miss (prod, 2026-12-21: 13 of 13)."""
+		cases = {
+			("DIMERC PERU SAC", "Peru"): "DIMERC",
+			("JUGUETES DEL NORTE SA DE CV", "Mexico"): "JUGUETES DEL NORTE",
+			("CORPORACION FANTASIA SAC", "Peru"): "FANTASIA",
+			("RAVEN HILL ENTERPRISES PVT LTD", "India"): "RAVEN HILL",
+			("GRUPO FORCO COSTA RICA SA", "Costa Rica"): "FORCO",
+			("DISTRIBUIDOR FEY SOCIEDAD ANONIMA CERRADA", "Peru"): "FEY",
+			("ASG LOGISTICOS EIRL EMPRESA INDIVIDUAL D", "Peru"): "ASG LOGISTICOS",
+			("Distribuidora Ñandú S.A.C.", None): "Ñandú",
+		}
+		for (name, country), expected in cases.items():
+			self.assertEqual(research.search_name(name, country), expected, name)
+
+	def test_a_match_on_the_name_a_company_goes_by_counts(self):
+		self.assertEqual(research.pick_website("DIMERC PERU SAC", [{"name": "Dimerc", "domain": "dimerc.pe"}], "Peru")[0]["domain"],
+			"dimerc.pe")
+		self.assertEqual(research.pick_website("CORPORACION FANTASIA SAC", [{"name": "Fantasia", "domain": "fantasia.pe"}],
+			"Peru")[0]["domain"], "fantasia.pe")
+		# another company that shares a trade word is still not this one
+		self.assertIsNone(research.pick_website("CORPORACION FANTASIA SAC", [{"name": "Corporacion Andina", "domain": "andina.pe"}],
+			"Peru")[0])
+		# a name of three letters or fewer is too thin to match on alone
+		self.assertIsNone(research.pick_website("NSF TRADERS", [{"name": "NSF International", "domain": "nsf.org"}], "India")[0])
+		# two companies going by the same name: not guessed
+		self.assertIsNone(research.pick_website("DIMERC PERU SAC", [{"name": "Dimerc", "domain": "dimerc.pe"},
+			{"name": "Dimerc SA", "domain": "dimerc.cl"}], "Peru")[0])
+
 	def test_apollo_account_problems_refuse_and_are_kept(self):
 		apollo = self.tool(pt.Apollo)
 		with patch.object(frappe.db, "set_value") as sv, post(403, {"error_details": {"code": "API_INACCESSIBLE"}}):
@@ -427,7 +457,8 @@ class TestFindPeople(FrappeTestCase):
 		self.assertIn(c.name, self.looked_up(a))
 		with self.apollo_finds(("QA PF Juguetes del Norte S.A. de C.V.", "juguetes.qa-pf.example")) as find:
 			out = self.run_now(tasks.add(a.name, "find_website", subject=("Excom AI Company", c.name)))
-		self.assertEqual(find.call_args.kwargs, {"name": "QA PF Juguetes del Norte SA de CV", "country": "Mexico"})
+		# asked by the name without its legal form: Apollo keeps only names that contain the text asked for
+		self.assertEqual(find.call_args.kwargs, {"name": "QA PF Juguetes del Norte", "country": "Mexico"})
 		self.assertIn("juguetes.qa-pf.example", out)
 		row = frappe.db.get_value("Excom AI Company", c.name, ["domain", "website", "status", "website_lookup",
 			"website_checked_on", "research_notes"], as_dict=True)
@@ -513,6 +544,24 @@ class TestFindPeople(FrappeTestCase):
 		self.assertFalse(research.summary(a.name)["websites"]["budget"])
 		self.apollo_budget(10)
 		self.assertIn(c.name, self.looked_up(a))
+
+	def test_companies_missed_by_the_long_name_search_are_looked_up_again(self):
+		"""Patch: the companies the full-name search found nothing for are looked up again by the short name; a
+		company Apollo did answer about (a near name, two of a name) or a name too general is left as it is."""
+		from excom.patches.v1_0 import apollo_retry_short_names
+
+		a = self.agent()
+		missed = self.bare(a, name="QA PF Dimerc Peru SAC", country="Peru", website_lookup="Not found",
+			research_notes="Website: Apollo found no clear match (no company of that name).")
+		near = self.bare(a, name="QA PF Fantasia SAC", country="Peru", website_lookup="Not found",
+			research_notes="Website: Apollo found no clear match (the nearest was Fantasia Toys).")
+		general = self.bare(a, name="QA PF Multi Center SRL", website_lookup="Not found",
+			research_notes="Website: the name is too general to look up in Apollo; add the website by hand.")
+		apollo_retry_short_names.execute()
+		looked = dict(frappe.get_all("Excom AI Company", {"name": ["in", (missed.name, near.name, general.name)]},
+			["name", "website_lookup"], as_list=True))
+		self.assertEqual(looked, {missed.name: None, near.name: "Not found", general.name: "Not found"})
+		self.assertIn(missed.name, self.looked_up(a))
 
 	def test_a_name_too_general_to_match_is_not_paid_for(self):
 		a = self.agent()
