@@ -127,6 +127,9 @@ def use(key: str, method: str, cost: float | None = None, **kwargs):
 		if record:
 			frappe.db.set_value("Excom AI Tool", key, "last_error", f"{type(e).__name__}: {e!s}"[:500], update_modified=False)
 		raise
+	if not fake and record and record.last_error:
+		# it answered: an error from before (an old key, a provider that was down) no longer says how the tool is
+		frappe.db.set_value("Excom AI Tool", key, "last_error", None, update_modified=False)
 	if not fake and record and cls.tier == "paid":
 		# a tool that knows what the provider billed (a no-match that cost nothing) says so in `charged`
 		charged = getattr(instance, "charged", None)

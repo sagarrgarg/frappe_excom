@@ -711,6 +711,15 @@ class TestUse(FrappeTestCase):
 			tools.use(self.KEY, "search", query=QUERY)
 		self.assertIn("HTTPError", frappe.db.get_value("Excom AI Tool", self.KEY, "last_error"))
 
+	def test_a_call_that_works_clears_the_last_error(self):
+		"""Prod 2026-12-20: Apollo's 403 (no master key) stayed on the tool after the new key worked, and the field is
+		read-only, so the page kept saying the key was refused."""
+		self.arm()
+		frappe.db.set_value("Excom AI Tool", self.KEY, "last_error", "HTTP 403 from before", update_modified=False)
+		with self.serp():
+			tools.use(self.KEY, "search", query=QUERY)
+		self.assertIsNone(frappe.db.get_value("Excom AI Tool", self.KEY, "last_error"))
+
 	def test_fake_mode_needs_no_record_and_spends_nothing(self):
 		frappe.db.set_value("Excom AI Tool", self.KEY, {"enabled": 0, "used_this_month": 0}, update_modified=False)
 		frappe.flags.excom_ai_fake_tools = True
