@@ -1,3 +1,5 @@
+import { UserPlus2 } from "lucide-react";
+import { NewLeadDialog } from "./crm/NewLeadDialog";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { X, Search, MessageCircle, Mail, Phone, User, Loader2, Plus } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
@@ -55,6 +57,8 @@ export function NewConversationDialog({
   const [searching, setSearching] = useState(false);
   const [selectedIdentity, setSelectedIdentity] = useState<IdentityResult | null>(initialIdentity ?? null);
 
+  // The Leads page left the menu (2026-12-20): a lead without a chat is added from here.
+  const [leadOpen, setLeadOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [newEmail, setNewEmail] = useState("");
@@ -229,6 +233,8 @@ export function NewConversationDialog({
       width="max-w-lg"
       footer={
         <>
+          <Button variant="ghost" className="mr-auto" onClick={() => setLeadOpen(true)} title="Add a lead without starting a chat"><UserPlus2 />New lead</Button>
+          <NewLeadDialog open={leadOpen} onClose={() => setLeadOpen(false)} onCreated={() => { setLeadOpen(false); onClose(); }} />
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={!canSubmit || submitting} onClick={handleSubmit}>
             {submitting ? <Loader2 className="animate-spin" /> : channel === "voice" ? <Phone /> : <MessageCircle />}

@@ -105,3 +105,29 @@ class TestOwnerFilter(_PeopleCase):
 		owners = {o["user"]: o for o in record.lead_owners()}
 		self.assertGreaterEqual(owners["Administrator"]["leads"], 2)
 		self.assertTrue(owners["Administrator"]["name"])
+
+
+class TestLatestUpdate(_PeopleCase):
+	"""The Inbox row says the latest note about the person, so nobody needs a separate Leads page for it."""
+
+	def test_the_row_carries_the_latest_note_wherever_it_was_written(self):
+		from excom.excom.api.chat import get_threads
+
+		lead = _lead("QA Ppl Noted", "+919811100221")
+		acc = frappe.get_all("Excom Thread", fields=["channel", "account_doctype", "account"], limit=1)
+		if not acc:
+			self.skipTest("needs one thread on the site to copy its account")
+		t = frappe.get_doc({"doctype": "Excom Thread", "omni_identity": _identity_of(lead.name), "status": "Open",
+			"thread_key": "qa-ppl-noted", "last_message_at": "2026-11-01 09:00:00", **acc[0]})
+		t.flags.ignore_mandatory = True
+		t.insert(ignore_permissions=True)
+		doc = frappe.get_doc("Lead", lead.name)
+		doc.append("notes", {"note": "<p>Ringing, call after 5</p>", "added_by": "Administrator", "added_on": "2026-11-02 10:00:00"})
+		doc.save(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Comment", "comment_type": "Comment", "reference_doctype": "Lead", "reference_name": lead.name,
+			"content": "older comment", "comment_email": "Administrator"}).insert(ignore_permissions=True)
+		frappe.db.set_value("Comment", {"reference_name": lead.name, "content": "older comment"}, "creation", "2026-11-01 12:00:00")
+		row = next(r for r in get_threads(search="QA Ppl Noted", limit=50) if r["name"] == t.name)
+		self.assertEqual(row["latest_note"]["text"], "Ringing, call after 5")
+		self.assertEqual(row["latest_note"]["by"], frappe.utils.get_fullname("Administrator"))
+		self.assertTrue(str(row["latest_note"]["at"]).startswith("2026-11-02 10:00"))

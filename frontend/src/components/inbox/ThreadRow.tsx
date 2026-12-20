@@ -1,12 +1,12 @@
 import { memo } from "react";
-import { Archive, ArchiveRestore, UserPlus, Eye, EyeOff, AlertOctagon, Trash2, Copy, Clock, Inbox, MailMinus, MailCheck, Undo2 } from "lucide-react";
+import { Archive, ArchiveRestore, UserPlus, Eye, EyeOff, AlertOctagon, Trash2, Copy, Clock, Inbox, MailMinus, MailCheck, Undo2, StickyNote } from "lucide-react";
 import { Row, Avatar, Badge, Chip, OverflowMenu, ContextMenu, type MenuGroup } from "../primitives";
 import type { Accent } from "../primitives/Chip";
 import { channelMeta } from "../../lib/channels";
 import { SLA_RISK_MS } from "../../lib/views";
 import { cn } from "../ui/utils";
 import type { UnifiedContact } from "../../types";
-import { formatServerTime } from "../../utils/datetime";
+import { formatServerTime, parseFrappeDateTime } from "../../utils/datetime";
 import { currentUser } from "../../lib/ui-flag";
 import { previewOf } from "../../lib/enquiry";
 
@@ -156,7 +156,13 @@ export const ThreadRow = memo(function ThreadRow({ c, selected, onOpen, actions,
           {ownerDisabled
             ? <span className="text-xs text-crayon-amber-text shrink-0" title={`Assignee ${c.assignedTo?.name} is disabled`}>Owner disabled</span>
             : someoneElse && <span className="text-xs text-ink-3 truncate max-w-[40%] shrink-0" title={`Assigned to ${someoneElse}`}>{someoneElse.split(" ")[0]}:</span>}
-          <span className={cn("truncate text-xs min-w-0", unread ? "text-ink-1" : "text-ink-3", !c.lastMessage && "italic")}>{c.lastMessage ? previewOf(c.lastMessage) : "No chat yet"}</span>
+          {noteIsNewer(c) ? (
+            <span className="truncate text-xs min-w-0 text-crayon-amber-text" title={`Note by ${c.latestNote!.by}: ${c.latestNote!.text}`}>
+              <StickyNote className="inline size-3 mr-1 -mt-0.5" aria-label="Note" />{c.latestNote!.by ? `${c.latestNote!.by.split(" ")[0]}: ` : ""}{c.latestNote!.text}
+            </span>
+          ) : (
+            <span className={cn("truncate text-xs min-w-0", unread ? "text-ink-1" : "text-ink-3", !c.lastMessage && "italic")}>{c.lastMessage ? previewOf(c.lastMessage) : "No chat yet"}</span>
+          )}
           <span className="t2-hide ml-auto flex items-center gap-1 shrink-0">
             {c.tags?.slice(0, 4).map((t) => <span key={t.tag} className="size-2 rounded-full" style={{ backgroundColor: t.color }} title={t.tag_name} />)}
             {c.broadcastDeliveryStatus && <Badge accent={c.broadcastDeliveryStatus === "Failed" ? "rose" : c.broadcastDeliveryStatus === "Sent" ? "green" : "amber"}>{c.broadcastDeliveryStatus}</Badge>}
@@ -180,3 +186,10 @@ export const ThreadRow = memo(function ThreadRow({ c, selected, onOpen, actions,
     </ContextMenu>
   );
 });
+
+/** The newest note is newer than the last message: the row says the note (the latest update on the lead). */
+export function noteIsNewer(c: UnifiedContact): boolean {
+  if (!c.latestNote?.at) return false;
+  const at = parseFrappeDateTime(c.latestNote.at).getTime();
+  return !c.lastMessage || at > c.timestamp.getTime();
+}

@@ -368,6 +368,11 @@ def get_threads(
         _enrich_company(threads)
         _enrich_tags(threads)
         _enrich_kinds(threads)
+        # The latest note about each person (Desk Notes included): the row says it, not a separate Leads page.
+        from excom.excom.services.notes import latest_notes
+        notes = latest_notes([t.get("omni_identity") for t in threads])
+        for t in threads:
+            t["latest_note"] = notes.get(t.get("omni_identity"))
         # Whether this person may reply from the conversation's number or mailbox; the composer
         # says so up front instead of failing on send (excom_thread.can_send_from).
         from excom.excom.doctype.excom_thread.excom_thread import can_send_from

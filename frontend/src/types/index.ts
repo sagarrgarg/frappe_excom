@@ -31,6 +31,8 @@ export interface ExcomThread {
   can_send?: number;
   assigned_to_enabled?: number;
   kinds?: ContactKind[];
+  /** The newest note about the person, wherever written (services/notes.latest_notes). */
+  latest_note?: LatestNote | null;
   closure_outcome?: string;
   closure_reason?: string;
   /** Excom AI (HLD-007): the agent handling this conversation, and whether it waits for a person. */
@@ -167,6 +169,14 @@ export interface UnifiedContact {
   assignedToEnabled?: boolean;
   kinds?: ContactKind[];
   closure?: { outcome: string; reason?: string; by?: string; at?: string };
+  latestNote?: LatestNote | null;
+}
+
+export interface LatestNote {
+  text: string;
+  by: string;
+  at: string;
+  on_doctype: string;
 }
 
 export interface Conversation {

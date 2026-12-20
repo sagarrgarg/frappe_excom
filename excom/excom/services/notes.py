@@ -125,3 +125,43 @@ def as_feed_message(r: dict, thread_id: str | None = None) -> dict:
 		"creation": r["creation"], "provider_timestamp": r["creation"], "note_on": {"doctype": r["on_doctype"], "name": r["on_name"]},
 		"media_file": None, "reactions": {}, "reply_to": None,
 	}
+
+
+def latest_notes(identities: list[str]) -> dict[str, dict]:
+	"""{identity: {text, by, at, on_doctype}}: the newest note about each person, wherever it was written (comments
+	on their records, threads or identity; Desk Notes on their leads and opportunities). A few queries for a
+	whole Inbox page."""
+	ids = [i for i in set(identities or []) if i]
+	if not ids:
+		return {}
+	owner_of: dict[tuple[str, str], str] = {}
+	for ln in frappe.get_all("Omni Identity Link", {"parent": ["in", ids], "parenttype": "Omni Identity"},
+			["parent", "linked_doctype", "linked_name"], ignore_permissions=True):  # fmt: skip
+		owner_of[(ln.linked_doctype, ln.linked_name)] = ln.parent
+	for t in frappe.get_all("Excom Thread", {"omni_identity": ["in", ids]}, ["name", "omni_identity"], ignore_permissions=True):
+		owner_of[("Excom Thread", t.name)] = t.omni_identity
+	for i in ids:
+		owner_of[("Omni Identity", i)] = i
+	by_type: dict[str, list[str]] = {}
+	for dt, name in owner_of:
+		by_type.setdefault(dt, []).append(name)
+
+	best: dict[str, dict] = {}
+
+	def offer(identity, at, html, user, dt):
+		text = frappe.utils.strip_html((html or "").replace("<br>", " ").replace("</p>", " ")).strip()
+		if identity and text and (identity not in best or str(at) > str(best[identity]["at"])):
+			best[identity] = {"text": " ".join(text.split())[:160], "by": user, "at": str(at), "on_doctype": dt}
+
+	for dt, names in by_type.items():
+		for c in frappe.db.sql("""SELECT reference_name, content, comment_email, owner, creation FROM `tabComment`
+				WHERE comment_type = 'Comment' AND reference_doctype = %s AND reference_name IN %s""", (dt, tuple(names)), as_dict=True):
+			offer(owner_of.get((dt, c.reference_name)), c.creation, c.content, c.comment_email or c.owner, dt)
+		field = _notes_field(dt) if frappe.db.exists("DocType", dt) else None
+		if field:
+			for n in frappe.db.sql("""SELECT parent, note, added_by, owner, added_on, creation FROM `tabCRM Note`
+					WHERE parenttype = %s AND parentfield = %s AND parent IN %s""", (dt, field, tuple(names)), as_dict=True):
+				offer(owner_of.get((dt, n.parent)), n.added_on or n.creation, n.note, n.added_by or n.owner, dt)
+	for v in best.values():
+		v["by"] = frappe.utils.get_fullname(v["by"]) if v["by"] else ""
+	return best

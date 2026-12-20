@@ -85,7 +85,6 @@ export function Rail() {
   const items: RailItem[] = [
     { to: "/inbox", label: "Inbox", icon: <Inbox />, badge: unreadThreads },
     { to: "/tasks", label: "Tasks", icon: <CheckSquare /> },
-    { to: "/intake", label: "Leads", icon: <ListTodo /> },
     { to: "/pipeline", label: "Pipeline", icon: <KanbanSquare /> },
     { to: "/contacts", label: "Contacts", icon: <Users /> },
   ];

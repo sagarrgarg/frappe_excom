@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from "react-router-dom";
-import { Inbox, CheckSquare, ListTodo, MoreHorizontal, Plus } from "lucide-react";
+import { Inbox, CheckSquare, MoreHorizontal, Plus } from "lucide-react";
 import { cn } from "../ui/utils";
 import { Badge } from "../primitives";
 import { useInbox } from "./InboxProvider";
@@ -17,7 +17,6 @@ export function PhoneTabs() {
   const tabs: { to: string; label: string; icon: React.ReactNode; badge?: number; flagged?: boolean }[] = [
     { to: "/inbox", label: "Inbox", icon: <Inbox />, badge: totalUnread },
     { to: "/tasks", label: "Tasks", icon: <CheckSquare /> },
-    { to: "/intake", label: "Leads", icon: <ListTodo /> },
     { to: "/more", label: "More", icon: <MoreHorizontal /> },
   ];
   return (

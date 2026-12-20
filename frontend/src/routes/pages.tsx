@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Users, MoreHorizontal, Shield, GitMerge, ListChecks, Cog, Settings, Radio, BarChart3, Rows3, ArrowLeftRight, Bug, Search, Mail, Phone, KanbanSquare, Megaphone, LogOut, MessageSquareText, Bot, Inbox } from "lucide-react";
+import { Users, MoreHorizontal, Shield, GitMerge, ListChecks, Cog, Settings, Radio, BarChart3, Rows3, ArrowLeftRight, Bug, Search, Mail, Phone, KanbanSquare, ListTodo, Megaphone, LogOut, MessageSquareText, Bot, Inbox } from "lucide-react";
 import { PageFrame } from "../components/shell/PageFrame";
 import { useInbox } from "../components/shell/InboxProvider";
 import { Row, Avatar, Input, EmptyState, Badge } from "../components/primitives";
@@ -84,6 +84,7 @@ export function MoreRoute() {
   const [fb, setFb] = useState(false);
   const groups: { label: string; icon: React.ReactNode; to: string; count?: number }[][] = [
     [
+      { label: "Leads table", icon: <ListTodo />, to: "/intake" },
       { label: "Pipeline", icon: <KanbanSquare />, to: "/pipeline" },
       { label: "Contacts", icon: <Users />, to: "/contacts" },
       ...(voiceEnabled ? [{ label: "Calls", icon: <Phone />, to: "/calls" }] : []),

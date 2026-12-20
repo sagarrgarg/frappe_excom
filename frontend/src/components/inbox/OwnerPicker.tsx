@@ -1,4 +1,5 @@
 import { ChevronDown, UserRound } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { useFrappeGetCall } from "@/lib/api";
 import { Menu, menuItemClass } from "../primitives";
 import { useInbox } from "../shell/InboxProvider";
@@ -21,6 +22,7 @@ export function ownerLabel(owner: string, me: string, owners: Owner[]): string {
  */
 export function OwnerPicker() {
   const { filters, setFilters } = useInbox();
+  const navigate = useNavigate();
   const manager = isManager();
   const me: string = (window as any).frappe?.boot?.user?.name || "";
   const { data } = useFrappeGetCall<{ message: Owner[] }>(manager ? "excom.excom.api.record.lead_owners" : null, undefined, manager ? "lead-owners" : null, { revalidateOnFocus: false });
@@ -49,6 +51,8 @@ export function OwnerPicker() {
           {manager && item("__none__", "Leads with no owner")}
           {manager && owners.length > 0 && <Menu.Separator className="my-1 h-px bg-border" />}
           {manager && owners.filter((o) => o.user !== me).map((o) => item(o.user, o.name, o.leads))}
+          <Menu.Separator className="my-1 h-px bg-border" />
+          <Menu.Item className={cn(menuItemClass, "text-ink-3")} onSelect={() => navigate("/intake")}>Leads table (bulk changes)</Menu.Item>
         </Menu.Content>
       </Menu.Portal>
     </Menu.Root>
