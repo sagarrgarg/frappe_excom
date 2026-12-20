@@ -6,7 +6,8 @@ import { useFrappeGetCall } from "@/lib/api";
 import { Button, Chip, EmptyState, type Accent } from "../primitives";
 import { toastError } from "../ErrorDialog";
 import { parseError } from "../../lib/errors";
-import type { AgentDetail, AIPerson, ResearchSummary } from "../../types/agents";
+import { Link } from "react-router-dom";
+import type { AgentDetail, AIPerson, ResearchSummary, WebsiteCounts } from "../../types/agents";
 import { LinkedInLink, M, Panel, Stat, useAgentAction } from "./bits";
 
 /** Excom AI Company.status, in the order research moves through. */
@@ -59,10 +60,42 @@ export function ResearchTab({ d }: { d: AgentDetail }) {
           )}
         </Panel>
       </div>
+      {s?.websites && <Websites w={s.websites} total={s.total} />}
       {d.can_change && <VolzaImport agent={name} onQueued={() => mutate()} />}
       <ReadyPeople agent={name} canPromote={d.can_change} onPromoted={() => mutate()} />
       <LinkedInOnly agent={name} />
     </div>
+  );
+}
+
+/**
+ * Companies without a website (Volza gives none): the agent looks each one up in Apollo by name and
+ * country, once, and only a clear match is taken. Said in plain words, with the one thing to do when
+ * Apollo is off.
+ */
+function Websites({ w, total }: { w: WebsiteCounts; total: number }) {
+  const missing = w.waiting + w.not_found + w.skipped;
+  if (!missing && !w.found) return null;
+  return (
+    <Panel title={`Websites: ${w.known} of ${total} companies have one`}>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2">
+        <Stat label="Found by Apollo" value={w.found} hint="Looked up by name and country; the website was read and the company scored again" />
+        <Stat label="Waiting" value={w.waiting} hint="Still to be looked up, a few every two minutes" />
+        <Stat label="Not found" value={w.not_found} hint="Apollo had no clear match; the company's notes say why. Not paid for again." />
+      </div>
+      {w.apollo ? (
+        <p className="text-xs text-ink-3 mt-2">
+          Companies without a website are looked up in Apollo by name and country, about one credit each. When a clear match
+          is found, the agent reads the site and goes on to find the buyers there.
+          {w.skipped ? ` ${w.skipped} below the fit bar are left out.` : ""}
+        </p>
+      ) : (
+        <p className="text-xs text-crayon-amber-text mt-2">
+          {w.waiting ? `${w.waiting} companies wait for a website. ` : ""}
+          Switch on Apollo in <Link to="/admin/ai-setup" className="underline">AI setup</Link> to look them up.
+        </p>
+      )}
+    </Panel>
   );
 }
 
@@ -81,7 +114,7 @@ function VolzaImport({ agent, onQueued }: { agent: string; onQueued: () => void 
   const busy = uploading || importVolza.loading;
   return (
     <Panel title="Import from Volza">
-      <p className="text-sm text-ink-2">Export importers from Volza as CSV or Excel and upload the file. The agent reads it, leaves out existing customers and do-not-contact companies, and researches the rest.</p>
+      <p className="text-sm text-ink-2">Export importers from Volza as CSV or Excel and upload the file. The agent reads it, leaves out existing customers and do-not-contact companies, and researches the rest, looking up in Apollo the websites the file does not give.</p>
       <div className="flex items-center gap-2 flex-wrap mt-3 min-w-0">
         <input ref={input} id={`volza-${agent}`} type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only"
           onChange={(e) => setFile(e.target.files?.[0] ?? null)} />

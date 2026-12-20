@@ -35,6 +35,8 @@
   "profile_checked_on",
   "contacts_checked_on",
   "people_checked_on",
+  "website_lookup",
+  "website_checked_on",
   "sb_research",
   "research_notes",
   "website_facts",
@@ -226,6 +228,20 @@
    "description": "When Apollo or Prospeo were asked for named people here (once per company)."
   },
   {
+   "fieldname": "website_lookup",
+   "fieldtype": "Select",
+   "label": "Website lookup",
+   "options": "\nFound\nNot found\nRefused",
+   "read_only": 1,
+   "description": "Apollo looked the company up by name and country: Found (the website is now on the company), Not found (no clear match; never paid for again), Refused (no credit or no key; tried again the next day)."
+  },
+  {
+   "fieldname": "website_checked_on",
+   "fieldtype": "Datetime",
+   "label": "Website looked up on",
+   "read_only": 1
+  },
+  {
    "fieldname": "sb_research",
    "fieldtype": "Section Break",
    "label": "Research"
@@ -250,7 +266,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-10 12:00:00",
+ "modified": "2026-12-20 23:00:00.000000",
  "modified_by": "Administrator",
  "module": "Excom AI",
  "name": "Excom AI Company",

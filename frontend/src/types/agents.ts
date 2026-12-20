@@ -338,10 +338,21 @@ export interface ThreadProposal {
   policy_action?: string | null;
 }
 
+/** Companies without a website, looked up in Apollo by name and country (excom_ai.research.find_website). */
+export interface WebsiteCounts {
+  known: number;
+  found: number;
+  not_found: number;
+  waiting: number;
+  skipped: number;
+  apollo: boolean;
+}
+
 export interface ResearchSummary {
   companies: Record<string, number>;
   people: Record<string, number>;
   total: number;
+  websites?: WebsiteCounts;
 }
 
 export interface AIPerson {

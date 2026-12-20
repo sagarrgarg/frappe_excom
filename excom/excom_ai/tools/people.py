@@ -189,6 +189,21 @@ def map_apollo_person(data: dict) -> dict | None:
 	return out
 
 
+def map_apollo_companies(data: dict) -> list[dict]:
+	"""Companies from Apollo's company search that have a website: id, name, domain and website."""
+	out, seen = [], set()
+	for o in (data.get("organizations") or []) + (data.get("accounts") or []):
+		if not isinstance(o, dict):
+			continue
+		domain = normalize_domain(o.get("primary_domain") or o.get("domain") or o.get("website_url") or "")
+		if not domain or domain in seen:
+			continue
+		seen.add(domain)
+		out.append({"external_id": clean(o.get("id") or o.get("organization_id"), 60), "name": clean(o.get("name"), 200),
+			"domain": domain, "website": f"https://{domain}"})
+	return out
+
+
 @tool("apollo", tier="paid", cost=APOLLO_CREDIT, needs_key=True)
 class Apollo(Tool):
 	"""search(domain, titles, limit) is free (no emails, last names hidden); enrich() is a credit when
@@ -212,6 +227,24 @@ class Apollo(Tool):
 		out = map_apollo_person(_apollo("/people/match", body, self.secret(), self.record))
 		self.charged = APOLLO_CREDIT if out else 0.0
 		return out
+
+	def find_company(self, name: str, country: str | None = None, limit: int = 5) -> list[dict]:
+		"""Companies called `name` (in `country`), for a company research has no website for. Apollo charges one
+		credit for the page, whatever it holds."""
+		name = clean(name, 200)
+		if not name:
+			raise ToolRefused(_("No company name to look up."))
+		self.charged = APOLLO_CREDIT
+		body = {"q_organization_name": name, "page": 1, "per_page": max(1, min(int(limit or 5), 25))}
+		if country:
+			body["organization_locations"] = [country]
+		return map_apollo_companies(_apollo("/mixed_companies/search", body, self.secret(), self.record))
+
+	def fake_find_company(self, name: str, country: str | None = None, limit: int = 5) -> list[dict]:
+		self.charged = APOLLO_CREDIT
+		slug = "".join(ch for ch in (name or "").lower() if ch.isalnum())[:30] or "company"
+		return [{"external_id": "org-1", "name": name, "domain": f"{slug}.qa-apollo.example",
+			"website": f"https://{slug}.qa-apollo.example"}]
 
 	def fake_search(self, domain: str, titles: list | None = None, limit: int = 10) -> list[dict]:
 		self.charged = 0.0

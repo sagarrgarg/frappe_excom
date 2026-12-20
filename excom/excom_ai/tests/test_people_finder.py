@@ -85,6 +85,32 @@ class TestAdapters(FrappeTestCase):
 		with self.assertRaises(tools.ToolRefused):
 			apollo.enrich(first_name="Ana")  # not enough to look anyone up
 
+	def test_apollo_company_search(self):
+		"""Find the website: a company by name and country; one page is one credit, whatever it holds."""
+		apollo = self.tool(pt.Apollo)
+		with post(200, {"organizations": [{"id": "o1", "name": "Juguetes del Norte S.A. de C.V.",
+				"website_url": "http://www.juguetesdelnorte.com.mx", "primary_domain": "juguetesdelnorte.com.mx",
+				"linkedin_url": "http://www.linkedin.com/company/jdn"}, {"id": "o2", "name": "No Site"}]}) as p:
+			out = apollo.find_company("JUGUETES DEL NORTE SA DE CV", "Mexico")
+		self.assertEqual(p.call_args.args[0], "https://api.apollo.io/api/v1/mixed_companies/search")
+		body = p.call_args.kwargs["json"]
+		self.assertEqual((body["q_organization_name"], body["organization_locations"]), ("JUGUETES DEL NORTE SA DE CV", ["Mexico"]))
+		self.assertEqual(out, [{"external_id": "o1", "name": "Juguetes del Norte S.A. de C.V.", "domain": "juguetesdelnorte.com.mx",
+			"website": "https://juguetesdelnorte.com.mx"}])  # a company with no site is no answer
+		self.assertEqual(apollo.charged, pt.APOLLO_CREDIT)
+		with post(200, {"organizations": []}):
+			self.assertEqual(apollo.find_company("Nobody At All", None), [])
+		self.assertEqual(apollo.charged, pt.APOLLO_CREDIT)
+		with self.assertRaises(tools.ToolRefused):
+			apollo.find_company("  ", "Mexico")
+
+	def test_company_names_are_compared_without_legal_forms_or_accents(self):
+		self.assertEqual(research.same_company("JUGUETES DEL NORTE SA DE CV", "Juguetes del Norte S.A. de C.V."), 1.0)
+		self.assertEqual(research.same_company("Distribuidora Ñandú S.A.C.", "DISTRIBUIDORA NANDU SAC"), 1.0)
+		self.assertGreaterEqual(research.same_company("Tai Loy SA", "Tai Loy"), 0.88)
+		self.assertLess(research.same_company("Tai Loy SA", "Loyalty Partners SA"), 0.88)
+		self.assertLess(research.same_company("Comercial SA", "Comercial Andina SA"), 0.88)  # one common word is not a match
+
 	def test_apollo_account_problems_refuse_and_are_kept(self):
 		apollo = self.tool(pt.Apollo)
 		with patch.object(frappe.db, "set_value") as sv, post(403, {"error_details": {"code": "API_INACCESSIBLE"}}):
@@ -366,6 +392,110 @@ class TestFindPeople(FrappeTestCase):
 		# a month on, it is tried again
 		frappe.db.set_value("Excom AI Person", p.name, "check_tried_on", frappe.utils.add_days(frappe.utils.now_datetime(), -31))
 		self.assertTrue([s for s in research.plan(a) if s["kind"] == "verify_email" and s["subject"][1] == p.name])
+
+	# ── find the website (2026-12-20: 410 of Kiara's 430 Volza companies had none) ──
+
+	def bare(self, agent, name="QA PF Juguetes del Norte SA de CV", **values):
+		values = {"website": None, "status": "Profiled", "fit_score": 55, "contacts_checked_on": None, "country": "Mexico",
+			**values}
+		return self.company(agent, domain=None, company_name=name, **values)
+
+	def apollo_finds(self, *orgs):
+		return patch.object(pt.Apollo, "fake_find_company", return_value=[
+			{"external_id": f"o{i}", "name": n, "domain": d, "website": f"https://{d}"} for i, (n, d) in enumerate(orgs)])
+
+	def looked_up(self, agent):
+		return [s["subject"][1] for s in research.plan(agent) if s["kind"] == "find_website"]
+
+	def test_a_company_without_a_website_gets_one_from_apollo(self):
+		a = self.agent()
+		c = self.bare(a)
+		self.assertIn(c.name, self.looked_up(a))
+		with self.apollo_finds(("QA PF Juguetes del Norte S.A. de C.V.", "juguetes.qa-pf.example")) as find:
+			out = self.run_now(tasks.add(a.name, "find_website", subject=("Excom AI Company", c.name)))
+		self.assertEqual(find.call_args.kwargs, {"name": "QA PF Juguetes del Norte SA de CV", "country": "Mexico"})
+		self.assertIn("juguetes.qa-pf.example", out)
+		row = frappe.db.get_value("Excom AI Company", c.name, ["domain", "website", "status", "website_lookup",
+			"website_checked_on", "research_notes"], as_dict=True)
+		self.assertEqual((row.domain, row.website, row.website_lookup), ("juguetes.qa-pf.example",
+			"https://juguetes.qa-pf.example", "Found"))
+		self.assertEqual(row.status, "New")  # read and scored again, then contacts and people as usual
+		self.assertIn("found by Apollo", row.research_notes)
+		self.assertNotIn(c.name, self.looked_up(a))
+		self.assertIn(c.name, [s["subject"][1] for s in research.plan(a) if s["kind"] == "profile_company"])
+
+	def test_no_close_match_is_said_and_never_paid_for_again(self):
+		a = self.agent()
+		c = self.bare(a)
+		with self.apollo_finds(("Something Else Ltd", "else.qa-pf.example")):
+			out = self.run_now(tasks.add(a.name, "find_website", subject=("Excom AI Company", c.name)))
+		self.assertIn("no website found", out)
+		row = frappe.db.get_value("Excom AI Company", c.name, ["domain", "status", "website_lookup", "research_notes"],
+			as_dict=True)
+		self.assertEqual((row.domain, row.status, row.website_lookup), (None, "Profiled", "Not found"))
+		self.assertIn("Apollo", row.research_notes)
+		self.assertNotIn(c.name, self.looked_up(a))
+		with patch.object(tools, "use") as use:
+			self.assertIn("already looked up", research.find_website(frappe._dict(subject_name=c.name), a))
+		use.assert_not_called()
+
+	def test_two_equal_matches_are_not_guessed(self):
+		a = self.agent()
+		c = self.bare(a)
+		with self.apollo_finds(("Juguetes del Norte SA", "a.qa-pf.example"), ("Juguetes del Norte SAC", "b.qa-pf.example")):
+			self.run_now(tasks.add(a.name, "find_website", subject=("Excom AI Company", c.name)))
+		row = frappe.db.get_value("Excom AI Company", c.name, ["domain", "website_lookup", "research_notes"], as_dict=True)
+		self.assertEqual((row.domain, row.website_lookup), (None, "Not found"))
+		self.assertIn("more than one", row.research_notes)
+
+	def test_a_website_another_company_has_or_a_social_page_is_not_taken(self):
+		a = self.agent()
+		self.company(a, domain="taken.qa-pf.example", company_name="QA PF Taken")
+		c = self.bare(a)
+		with self.apollo_finds(("QA PF Juguetes del Norte", "taken.qa-pf.example")):
+			self.run_now(tasks.add(a.name, "find_website", subject=("Excom AI Company", c.name)))
+		row = frappe.db.get_value("Excom AI Company", c.name, ["domain", "research_notes"], as_dict=True)
+		self.assertIsNone(row.domain)
+		self.assertIn("QA PF Taken", row.research_notes)
+		c2 = self.bare(a, name="QA PF Fiesta Mayor")
+		with self.apollo_finds(("QA PF Fiesta Mayor", "facebook.com")):
+			self.run_now(tasks.add(a.name, "find_website", subject=("Excom AI Company", c2.name)))
+		self.assertIsNone(frappe.db.get_value("Excom AI Company", c2.name, "domain"))
+
+	def test_only_companies_worth_contacting_are_looked_up_while_apollo_is_on(self):
+		a = self.agent()
+		low = self.bare(a, name="QA PF Low Fit", fit_score=25)
+		gone = self.bare(a, name="QA PF Excluded", status="Excluded", exclusion_reason="Poor fit")
+		good = self.bare(a, name="QA PF Good Fit")
+		planned = self.looked_up(a)
+		self.assertIn(good.name, planned)
+		self.assertNotIn(low.name, planned)
+		self.assertNotIn(gone.name, planned)
+		with patch.object(tools, "available", side_effect=lambda k: k != "apollo"):
+			self.assertEqual(self.looked_up(a), [])
+
+	def test_a_refusal_spends_nothing_and_is_tried_again_the_next_day(self):
+		a = self.agent()
+		c = self.bare(a)
+		with patch.object(pt.Apollo, "fake_find_company", side_effect=tools.ToolRefused("budget spent")):
+			out = self.run_now(tasks.add(a.name, "find_website", subject=("Excom AI Company", c.name)))
+		self.assertIn("budget spent", out)
+		self.assertEqual(frappe.db.get_value("Excom AI Company", c.name, "website_lookup"), "Refused")
+		self.assertNotIn(c.name, self.looked_up(a))  # not on every tick
+		frappe.db.set_value("Excom AI Company", c.name, "website_checked_on",
+			frappe.utils.add_days(frappe.utils.now_datetime(), -2))
+		self.assertIn(c.name, self.looked_up(a))
+
+	def test_the_research_page_counts_websites_in_plain_words(self):
+		a = self.agent()
+		self.company(a)
+		self.bare(a, name="QA PF Waiting")
+		self.bare(a, name="QA PF Found", website_lookup="Found")
+		self.bare(a, name="QA PF Missing", website_lookup="Not found")
+		self.bare(a, name="QA PF Low", fit_score=25)
+		w = research.summary(a.name)["websites"]
+		self.assertEqual((w["known"], w["waiting"], w["not_found"], w["skipped"], w["apollo"]), (1, 1, 1, 1, True))
+		self.assertEqual(w["found"], 1)
 
 	def test_footer_names_the_provider(self):
 		a = self.agent()

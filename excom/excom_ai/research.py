@@ -14,6 +14,9 @@ and each safe to run again:
     verify_email     the verifiers give each address an honest status; Precleared a consent verdict
     find_people      named buyers by job title from Apollo or Prospeo (HLD-009): LinkedIn URL, title
                      and, where the provider has one, a work email; once per company
+    find_website     a company with no website (Volza gives none) looked up by name and country in
+                     Apollo's company search; a clear match becomes its domain and the company is read
+                     and scored again; once per company, a refusal tried again the next day
 
 `promote()` turns a ready person into a Lead and the company into a Prospect, through Excom's own
 CRM gateway, so conversation, team visibility, claiming and opportunities work as for any lead.
@@ -36,7 +39,7 @@ VERIFIERS = ("reoon", "zerobounce", "hunter")
 SOURCE_LABEL = {"osm": "OSM", "serper": "Serper", "dataforseo": "DataForSEO", "scavio": "Scavio", "tinyfish": "TinyFish",
 	"volza": "Volza"}
 FIT_FOR_CONTACTS = 50
-PER_TICK = {"profile_company": 5, "find_contacts": 5, "verify_email": 10, "find_people": 3}
+PER_TICK = {"profile_company": 5, "find_contacts": 5, "verify_email": 10, "find_people": 3, "find_website": 3}
 PEOPLE_PROVIDERS = ("apollo", "prospeo")  # search: Apollo's is free; Prospeo's only when Apollo is off or refused
 PROVIDER_LABEL = {"apollo": "Apollo", "prospeo": "Prospeo"}
 ROLE_WORDS = ("info", "sales", "ventas", "contacto", "contact", "compras", "import", "export", "comercial", "hello", "office")
@@ -686,6 +689,111 @@ def _prospect(company, agent, owner: str) -> str:
 	return doc.name
 
 
+# ── the website of a company that has none (2026-12-20) ──────────────────────
+
+SAME_COMPANY = 0.88  # how alike two names must be, legal forms and accents aside
+# legal forms and filler words, in the languages of the markets: they never tell two companies apart
+NAME_NOISE = {"sa", "sac", "saa", "sas", "sae", "srl", "sl", "sab", "spa", "sociedad", "anonima", "cv", "rl", "ltd", "ltda",
+	"limited", "llc", "inc", "corp", "corporation", "co", "company", "cia", "compania", "gmbh", "eirl", "plc", "pvt", "private",
+	"tov", "ooo", "llp", "jsc", "pjsc", "cong", "ty", "tnhh", "de", "del", "la", "las", "los", "el", "y", "e", "and", "the", "of"}
+# pages that are not the company's own website
+NOT_A_WEBSITE = {"facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com", "tiktok.com",
+	"google.com", "wa.me", "whatsapp.com", "blogspot.com", "wixsite.com", "wordpress.com", "amazon.com", "mercadolibre.com",
+	"mercadolibre.com.mx", "alibaba.com", "linktr.ee"}
+
+
+def _name_words(name: str | None) -> list[str]:
+	import re
+	import unicodedata
+
+	plain = unicodedata.normalize("NFKD", (name or "").lower())
+	plain = "".join(ch for ch in plain if not unicodedata.combining(ch)).replace("&", " y ")
+	return [w for w in re.split(r"[^a-z0-9]+", plain) if len(w) > 1 and w not in NAME_NOISE]
+
+
+def same_company(a: str | None, b: str | None) -> float:
+	"""How alike two company names are, 0 to 1: legal forms (S.A. de C.V., SAC, Ltd…), accents and punctuation aside.
+	All the words of a name of two words or more found in the other counts as the same company."""
+	from difflib import SequenceMatcher
+
+	wa, wb = _name_words(a), _name_words(b)
+	if not wa or not wb:
+		return 0.0
+	if wa == wb:
+		return 1.0
+	short, long_ = sorted((wa, wb), key=len)
+	if len(short) >= 2 and set(short) <= set(long_):
+		return 0.9
+	return round(SequenceMatcher(None, " ".join(wa), " ".join(wb)).ratio(), 3)
+
+
+def pick_website(name: str, found: list[dict]) -> tuple[dict | None, str]:
+	"""The one company Apollo found that is clearly this one, or None and why not, in plain words."""
+	scored = sorted(((same_company(name, f.get("name")), f) for f in found or []
+		if f.get("domain") and f["domain"] not in NOT_A_WEBSITE and f["domain"] not in FREE_MAIL),
+		key=lambda x: -x[0])  # fmt: skip
+	close = [(score, f) for score, f in scored if score >= SAME_COMPANY]
+	if not close:
+		near = scored[0][1].get("name") if scored else None
+		return None, _("the nearest was {0}").format(near) if near else _("no company of that name")
+	if len(close) > 1 and close[1][0] >= close[0][0] - 0.05 and close[1][1]["domain"] != close[0][1]["domain"]:
+		return None, _("more than one company of that name: {0}").format(", ".join(f["domain"] for _s, f in close[:3]))
+	return close[0][1], ""
+
+
+def _note(company, line: str) -> str:
+	return "\n".join(x for x in ((company.research_notes or "").strip(), line) if x)[:5000]
+
+
+@registry.task_kind("find_website", priority=registry.PRIORITY["research"], effort="classify")
+def find_website(task, agent) -> str:
+	"""The website of a company research has none for, from Apollo's company search by name and country. Stamped
+	before anything is spent; a clear match only, never a guess between two."""
+	from excom.excom_ai.tools.people import APOLLO_CREDIT
+
+	company = frappe.get_doc("Excom AI Company", task.subject_name)
+	if company.status in ("Excluded", "Promoted") or company.domain or company.company_stop:
+		return _("{0}: nothing to look up").format(company.company_name)
+	if company.website_lookup in ("Found", "Not found"):
+		return _("{0}: website already looked up").format(company.company_name)
+	company.db_set({"website_lookup": "Refused", "website_checked_on": now_datetime()}, update_modified=False)
+	frappe.db.commit()  # a crash after this is tried again the next day, not on every tick
+	try:
+		found = tools.use("apollo", "find_company", name=company.company_name, country=company.country, cost=APOLLO_CREDIT)
+	except Exception as e:
+		if not isinstance(e, tools.ToolRefused):
+			frappe.log_error(title="Excom AI: Apollo company search failed", message=frappe.get_traceback())
+		company.db_set("research_notes", _note(company, _("Website: Apollo did not answer ({0}); tried again tomorrow.")
+			.format(str(e)[:200])), update_modified=False)
+		return _("{0}: Apollo did not answer: {1}").format(company.company_name, str(e)[:200])
+	pick, why = pick_website(company.company_name, found)
+	if pick:
+		other = frappe.db.get_value("Excom AI Company", {"domain": pick["domain"], "name": ["!=", company.name]}, "company_name")
+		if other:
+			pick, why = None, _("its website {0} is already {1}'s").format(pick["domain"], other)
+	if not pick:
+		company.db_set({"website_lookup": "Not found", "research_notes": _note(company,
+			_("Website: Apollo found no clear match ({0}).").format(why))}, update_modified=False)
+		return _("{0}: no website found ({1})").format(company.company_name, why)
+	company.db_set({"domain": pick["domain"], "website": pick["website"] or f"https://{pick['domain']}",
+		"website_lookup": "Found", "status": "New", "research_notes": _note(company,
+			_("Website {0} found by Apollo (listed there as {1}).").format(pick["domain"], pick.get("name") or "?"))},
+		update_modified=False)  # fmt: skip
+	return _("{0}: website {1} found by Apollo").format(company.company_name, pick["domain"])
+
+
+def _website_waiting(agent_name: str, limit: int | None = None, count: bool = False):
+	"""Companies whose website Apollo should look up: none known, worth contacting, never looked up (or refused
+	more than a day ago). Best fit first."""
+	sql = """FROM `tabExcom AI Company` WHERE agent = %(agent)s AND IFNULL(domain, '') = ''
+		AND status NOT IN ('Excluded', 'Promoted') AND IFNULL(company_stop, 0) = 0 AND IFNULL(fit_score, 0) >= %(fit)s
+		AND (IFNULL(website_lookup, '') = '' OR (website_lookup = 'Refused' AND website_checked_on < %(retry)s))"""
+	args = {"agent": agent_name, "fit": FIT_FOR_CONTACTS, "retry": add_days(now_datetime(), -1)}
+	if count:
+		return cint(frappe.db.sql(f"SELECT COUNT(*) {sql}", args)[0][0])
+	return frappe.db.sql_list(f"SELECT name {sql} ORDER BY fit_score DESC, creation LIMIT {cint(limit)}", args)
+
+
 # ── the Sales planner ────────────────────────────────────────────────────────
 
 
@@ -715,6 +823,9 @@ def plan(agent) -> list[dict]:
 				"fit_score": [">=", FIT_FOR_CONTACTS], "contacts_checked_on": ["is", "set"],
 				"people_checked_on": ["is", "not set"], "domain": ["is", "set"]}, pluck="name", limit=PER_TICK["find_people"]):
 			specs.append({"kind": "find_people", "subject": ("Excom AI Company", c)})
+	if tools.available("apollo"):
+		for c in _website_waiting(agent.name, PER_TICK["find_website"]):
+			specs.append({"kind": "find_website", "subject": ("Excom AI Company", c)})
 	since = add_days(now_datetime(), -30)
 	for p in frappe.db.sql("""SELECT p.name FROM `tabExcom AI Person` p JOIN `tabExcom AI Company` c ON c.name = p.company
 		WHERE c.agent = %s AND p.email_status IN ('Unknown', 'Guess') AND p.status = 'New' AND IFNULL(p.email, '') != ''
@@ -732,5 +843,13 @@ def summary(agent_name: str) -> dict:
 	linkedin_only = frappe.db.sql("""SELECT COUNT(*) FROM `tabExcom AI Person` p JOIN `tabExcom AI Company` c
 		ON c.name = p.company WHERE c.agent = %s AND IFNULL(p.email, '') = '' AND IFNULL(p.linkedin_url, '') != ''""",
 		agent_name)[0][0]
+	bare = frappe.db.sql("""SELECT
+			SUM(IFNULL(domain, '') != ''),
+			SUM(website_lookup = 'Found'),
+			SUM(IFNULL(domain, '') = '' AND website_lookup = 'Not found'),
+			SUM(IFNULL(domain, '') = '' AND IFNULL(fit_score, 0) < %s AND status NOT IN ('Excluded', 'Promoted'))
+		FROM `tabExcom AI Company` WHERE agent = %s""", (FIT_FOR_CONTACTS, agent_name))[0]
+	websites = {"known": cint(bare[0]), "found": cint(bare[1]), "not_found": cint(bare[2]), "skipped": cint(bare[3]),
+		"waiting": _website_waiting(agent_name, count=True), "apollo": tools.available("apollo")}
 	return {"companies": by_status, "people": people, "linkedin_only": cint(linkedin_only),
-		"total": cint(sum(by_status.values()))}
+		"total": cint(sum(by_status.values())), "websites": websites}
