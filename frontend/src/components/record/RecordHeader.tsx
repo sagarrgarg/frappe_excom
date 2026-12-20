@@ -1,10 +1,11 @@
-import { ArrowLeft, ExternalLink, PanelRight } from "lucide-react";
+import { ArrowLeft, ExternalLink, PanelRight, Phone } from "lucide-react";
 import { Avatar, Button, Chip, OverflowMenu, Toolbar, useContainerWidth, ContextMenu, type MenuGroup } from "../primitives";
 import type { UnifiedContact } from "../../types";
 import type { RecordRef } from "../../hooks/useRecordLinks";
 import { deskUrl } from "../../hooks/useRecordLinks";
 import { CallButton } from "../voice/CallButton";
 import { WhatsAppCallButton } from "../voice/WhatsAppCallButton";
+import { useSoftphoneContext } from "../voice/SoftphoneProvider";
 import type { Accent } from "../primitives/Chip";
 
 /** Actions worth a visible icon once the pane is wide enough (≥ 720 px); the rest stay under ⋯. */
@@ -44,7 +45,15 @@ export function RecordHeader({ contact, record, onBack, showBack, menuGroups, on
   const roomy = width >= 720;
   const flat = menuGroups.flat();
   const promoted = roomy ? PROMOTED.map((id) => flat.find((i) => i.id === id)).filter((i): i is NonNullable<typeof i> => Boolean(i)) : [];
-  const rest = roomy ? menuGroups.map((g) => g.filter((i) => !PROMOTED.includes(i.id))) : menuGroups;
+  // One call button: WhatsApp when this chat is on a WhatsApp number with calling, else the phone line.
+  // With both, the phone call is one line in ⋯ ("Call by phone"), not a second button.
+  const phone = useSoftphoneContext();
+  const waCall = (contact.threads ?? []).some((t) => t.channel === "whatsapp" && (phone?.whatsappLines ?? []).some((l) => l.account === t.account));
+  const byPhone = waCall && phone?.config?.enabled && contact.contactInfo.phone
+    ? [{ id: "phone-call", label: "Call by phone", icon: <Phone />, disabled: phone.state.call.phase !== "none",
+        onSelect: () => void phone.dial(contact.contactInfo.phone!, { thread: contact.activeAccountId, displayName: contact.contactName }) }]
+    : [];
+  const rest = [...(byPhone.length ? [byPhone] : []), ...(roomy ? menuGroups.map((g) => g.filter((i) => !PROMOTED.includes(i.id))) : menuGroups)];
   const sub = [contact.contactInfo.company, contact.contactInfo.phone || contact.contactInfo.email].filter(Boolean).join(" · ");
   return (
     <ContextMenu groups={menuGroups}>
@@ -63,14 +72,14 @@ export function RecordHeader({ contact, record, onBack, showBack, menuGroups, on
         {context ?? (sub && <p className="text-xs text-ink-3 truncate">{sub}</p>)}
       </div>
       {/* Renders nothing unless this site has a voice line and the contact has a number. */}
-      <CallButton
+      {!waCall && <CallButton
         number={contact.contactInfo.phone}
         thread={contact.activeAccountId}
         displayName={contact.contactName}
         variant="ghost"
         size={narrow ? "icon" : "md"}
         label={narrow ? "" : undefined}
-      />
+      />}
       {/* Renders nothing unless the conversation is on a WhatsApp number with calling. */}
       <WhatsAppCallButton threads={contact.threads} displayName={contact.contactName} size={narrow ? "icon" : "md"} label={narrow ? "" : undefined} />
       {detailsToggleVisible && (

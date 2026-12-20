@@ -683,6 +683,8 @@ def start_call(thread: str, sdp: str, user: str) -> dict:
 	ws.assert_template_allowed(to, "SERVICE", identity=t.omni_identity)
 	state = permission(account.name, t.omni_identity, refresh=True, thread=t)
 	if not state["can_call"]:
+		if state["status"] not in ("temporary", "permanent"):
+			_ask_instead(t.name)
 		frappe.throw(state["reason"] or _("This person has not allowed calls."))
 
 	who = {"phone": "" if ws.is_bsuid(to) else to, "name": identity.display_name or ""}
@@ -717,6 +719,19 @@ def start_call(thread: str, sdp: str, user: str) -> dict:
 		presence.clear_busy(user)  # declined or ended before the response came back
 	return {"call": call.name, "provider_call_id": ref.provider_call_id, "thread": t.name,
 		"account": account.name, "sdp_answer": _get(_ANSWER, ref.provider_call_id)}
+
+
+def _ask_instead(thread: str) -> None:
+	"""Call pressed, no permission: send the permission request now and say so (raises). When no request
+	can go (asked already, or more than 24 hours since they wrote), it returns and the caller says why."""
+	state = thread_permission(thread)
+	if state["state"] == "waiting":
+		frappe.throw(state["say"])
+	if not state["can_request"]:
+		return
+	request_permission(thread)
+	frappe.throw(_("They had not allowed calls yet, so Excom asked them on WhatsApp. The Call button turns green "
+		"when they tap Allow."))
 
 
 # ── permission ────────────────────────────────────────────────────────────────
@@ -879,8 +894,51 @@ def summarise(doc, window_open: bool, now=None) -> dict:
 		"unanswered_limit": UNANSWERED_REVOKE,
 		"unanswered_warning": unanswered >= UNANSWERED_REVOKE - 2,
 		"checked_on": str(doc.checked_on or ""), "last_response": doc.last_response or "",
-		"response_source": doc.response_source or "",
+		"response_source": doc.response_source or "", "responded_on": str(doc.get("responded_on") or ""),
+		"last_request_at": (_requests(doc) or [""])[-1],
 	}
+
+
+WAITING_DAYS = 7  # a request unanswered this long is no longer "waiting": the person has simply not tapped
+OFF_TEXT = _("WhatsApp calling is switched off for this number. An admin switches it on in Admin → WhatsApp calling "
+	"(Meta needs the number at the 2,000-a-day messaging limit).")
+
+
+def button_state(p: dict, now=None) -> dict:
+	"""The one Call button on a conversation: a state (its colour) and one sentence to say (pure).
+
+	off: calling cannot work on this number · allowed: green, press to call · limit: allowed, but today's
+	calls are used up · rejected: red, they said no · waiting: amber, asked, no answer yet · ask: pressing
+	sends the permission request · cannot_ask: no request can go now (the sentence says why)."""
+	now = get_datetime(now or now_datetime())
+	asked = get_datetime(p.get("last_request_at")) if p.get("last_request_at") else None
+	answered = get_datetime(p.get("responded_on")) if p.get("responded_on") else None
+	recent = bool(asked and (now - asked).total_seconds() < WAITING_DAYS * 86400)
+	if (p.get("calling_status") or "").upper() == "DISABLED":
+		return {"state": "off", "say": OFF_TEXT}
+	if p.get("sip"):
+		return {"state": "off", "say": _("This number takes WhatsApp calls through a phone system (SIP), not in Excom.")}
+	if p.get("status") in ("temporary", "permanent"):
+		if p.get("can_call"):
+			until = "" if p.get("status") == "permanent" else _(" until {0}").format(str(p.get("expires_on") or "")[:16])
+			return {"state": "allowed", "say": _("They allow calls{0}. Press to call.").format(until)}
+		return {"state": "limit", "say": p.get("reason") or _("Today's calls to this person are used up.")}
+	if p.get("last_response") == "reject" and answered and not (asked and asked > answered):
+		again = _(" You can ask again: press the button.") if p.get("can_request") else (
+			" " + p["request_reason"] if p.get("request_reason") else "")
+		return {"state": "rejected", "say": _("They declined calls on {0}.").format(str(answered)[:16]) + again}
+	if recent and not (answered and answered > asked):
+		return {"state": "waiting", "say": _("Asked for permission on {0}. The button turns green when they tap Allow.")
+			.format(str(asked)[:16])}
+	if p.get("can_request"):
+		return {"state": "ask", "say": _("Press to ask them on WhatsApp for permission to call.")}
+	return {"state": "cannot_ask", "say": p.get("request_reason") or _("A permission request cannot be sent now.")}
+
+
+def _calling_status(account: str, value: str) -> None:
+	if (frappe.db.get_value("Excom Channel Account", account, "wa_calling_status") or "").upper() != value:
+		frappe.db.set_value("Excom Channel Account", account, "wa_calling_status", value, update_modified=False)
+		frappe.clear_document_cache("Excom Channel Account", account)
 
 
 def _refresh_slot(account: str, identity: str) -> bool:
@@ -898,9 +956,13 @@ def permission(account: str, identity: str, refresh: bool = False, window_open: 
 	if (refresh or stale) and (not throttle or _refresh_slot(account, identity)):
 		try:
 			doc = refresh_permission(account, identity, doc, thread)
+			if (frappe.db.get_value("Excom Channel Account", account, "wa_calling_status") or "").upper() == "DISABLED":
+				_calling_status(account, "ENABLED")  # switched on at Meta since: Meta answered
 		except Exception as exc:
 			doc.db_set("last_error", str(exc)[:500], update_modified=False)
-			if refresh and not throttle and doc.status == "unknown":
+			if wa.cint_(getattr(exc, "code", 0)) == 138000:
+				_calling_status(account, "DISABLED")  # the button says so, instead of an error page
+			elif refresh and not throttle and doc.status == "unknown":
 				raise
 		frappe.db.commit()
 	return summarise(doc, window_open)
@@ -914,10 +976,11 @@ def thread_permission(thread: str, refresh: bool = False, throttle: bool = False
 		return {"available": False}
 	account = frappe.get_cached_doc("Excom Channel Account", t.account)
 	out = {"available": True, "account": t.account, "thread": t.name, "window_open": window_open(t.name),
-		"sip": (account.get("wa_calling_sip_status") or "").upper() == "ENABLED",
-		"calling_status": account.get("wa_calling_status") or ""}
+		"sip": (account.get("wa_calling_sip_status") or "").upper() == "ENABLED"}
 	out.update(permission(t.account, t.omni_identity, refresh=refresh, window_open=out["window_open"],
 		throttle=throttle, thread=t))
+	out["calling_status"] = frappe.db.get_value("Excom Channel Account", t.account, "wa_calling_status") or ""
+	out.update(button_state(out))
 	return out
 
 
@@ -930,6 +993,8 @@ def request_permission(thread: str, body: str = "") -> dict:
 	if t.channel != "whatsapp":
 		frappe.throw(_("Call permission requests are sent in a WhatsApp conversation."))
 	state = thread_permission(thread, refresh=True)
+	if state["state"] == "off":
+		frappe.throw(state["say"])
 	if not state["can_request"]:
 		frappe.throw(state["request_reason"] or _("A call permission request cannot be sent now."))
 	doc = _permission_doc(t.account, t.omni_identity)
@@ -937,6 +1002,10 @@ def request_permission(thread: str, body: str = "") -> dict:
 		message = wi.send_to_thread(thread, wi.call_permission_request(body))
 	except WhatsAppAPIError as exc:
 		_after_refusal(t.account, t.omni_identity, exc)
+		if wa.cint_(exc.code) == 138000:
+			_calling_status(t.account, "DISABLED")
+			frappe.db.commit()
+			frappe.throw(OFF_TEXT)
 		frappe.db.commit()
 		frappe.throw(wa.ERROR_TEXT.get(wa.cint_(exc.code)) or str(exc))
 	sent = _requests(doc) + [str(now_datetime())]
@@ -1025,6 +1094,9 @@ def apply_permission_reply(account: str, identity: str, reply: dict) -> dict:
 	doc.responded_on = now_datetime()
 	doc.checked_on = now_datetime()
 	doc.save(ignore_permissions=True)
+	# an open conversation turns its Call button green or red without a reload
+	for thread in frappe.get_all("Excom Thread", {"account": account, "omni_identity": identity, "channel": "whatsapp"}, pluck="name"):
+		frappe.publish_realtime("excom:wa_call_permission", {"thread": thread, "status": doc.status}, after_commit=True)
 	return {"status": doc.status}
 
 

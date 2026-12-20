@@ -534,6 +534,61 @@ class TestWhatsAppCalling(FrappeTestCase):
 		self.assertFalse(summary["can_request"])  # 138017 otherwise
 		self.assertFalse(calling.summarise(frappe._dict(row, status="no_permission"), window_open=False)["can_request"])
 
+	def test_one_button_state_for_every_situation(self):
+		"""The conversation shows one Call button; its colour and words come from here."""
+		now = now_datetime()
+		base = {"calling_status": "ENABLED", "sip": False, "status": "no_permission", "can_call": False, "can_request": True,
+			"request_reason": "", "reason": "", "last_response": "", "responded_on": "", "last_request_at": "", "window_open": True}
+		state = lambda **kw: calling.button_state(dict(base, **kw))["state"]  # noqa: E731
+		self.assertEqual(state(calling_status="DISABLED"), "off")
+		self.assertEqual(state(sip=True), "off")
+		self.assertEqual(state(status="temporary", can_call=True), "allowed")
+		self.assertEqual(state(status="permanent", can_call=True), "allowed")
+		self.assertEqual(state(status="temporary", can_call=False), "limit")
+		asked = str(add_to_date(now, hours=-3))
+		self.assertEqual(state(last_request_at=asked, can_request=False), "waiting")
+		self.assertEqual(state(last_request_at=str(add_to_date(now, days=-9))), "ask")  # an old request is forgotten
+		self.assertEqual(state(last_response="reject", responded_on=str(add_to_date(now, hours=-1)), last_request_at=asked,
+			can_request=False), "rejected")
+		self.assertEqual(state(last_response="reject", responded_on=str(add_to_date(now, days=-3)), last_request_at=asked,
+			can_request=False), "waiting")  # asked again after they said no
+		self.assertEqual(state(), "ask")
+		self.assertEqual(state(can_request=False, window_open=False), "cannot_ask")
+		said = calling.button_state(dict(base, can_request=False, window_open=False, request_reason="Only within 24 hours."))
+		self.assertEqual(said["say"], "Only within 24 hours.")
+		self.assertIn("Admin", calling.button_state(dict(base, calling_status="DISABLED"))["say"])
+
+	def test_calling_off_at_meta_is_remembered_and_said_in_plain_words(self):
+		thread = self._thread()
+		off = FakeResp(400, {"error": {"code": 138000, "message": "Calling API not enabled"}})
+		self.get_replies.extend([off, off])
+		out = calling.thread_permission(thread, refresh=True)  # no error page: the button says it
+		self.assertEqual(out["state"], "off")
+		self.assertEqual(frappe.db.get_value("Excom Channel Account", self.acc.name, "wa_calling_status"), "DISABLED")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			calling.request_permission(thread)
+		self.assertIn("switched off", str(ctx.exception))
+		self.assertEqual([u for u, _ in self.posts if u.endswith("/messages")], [])
+		# switched on at Meta later: the next answer from Meta puts it back
+		frappe.cache.delete_keys("excom:wa_call:perm_refresh:")
+		self.get_replies.append(FakeResp(200, PERM_TEMP))
+		self.assertEqual(calling.thread_permission(thread, refresh=True)["state"], "allowed")
+		self.assertEqual(frappe.db.get_value("Excom Channel Account", self.acc.name, "wa_calling_status"), "ENABLED")
+
+	def test_a_request_turns_the_button_amber_and_the_answer_reaches_the_open_screen(self):
+		thread = self._thread()
+		self.get_replies.extend([FakeResp(200, PERM_NONE), FakeResp(200, PERM_NONE_ASKED), FakeResp(200, PERM_NONE_ASKED)])
+		out = calling.request_permission(thread)
+		self.assertEqual(out["permission"]["state"], "waiting")
+		identity = frappe.db.get_value("Excom Thread", thread, "omni_identity")
+		self.realtime.reset_mock()
+		calling.on_inbound({"kind": "call_permission", "identity": identity, "account": self.acc.name,
+			"payload": {"response": "reject", "response_source": "user_action"}, "signed": True})
+		told = self._published("excom:wa_call_permission")
+		self.assertTrue(told)
+		self.assertEqual(told[0][1]["thread"], thread)
+		self.assertEqual(calling.thread_permission(thread)["state"], "rejected")
+
 	# ── outgoing ─────────────────────────────────────────────────────────────
 	def test_outbound_connect_and_progress(self):
 		frappe.db.set_value("Excom Channel Account", self.acc.name, "wa_call_rate_per_minute", 0.3885)
@@ -594,6 +649,17 @@ class TestWhatsAppCalling(FrappeTestCase):
 			calling.start_call(thread, OFFER, "Administrator")
 		self.assertEqual(self._calls_posted("connect"), [])
 		self.assertFalse(frappe.db.exists("Excom Call", {"thread": thread, "direction": "Outbound"}))
+
+	def test_a_call_without_permission_asks_for_it_by_itself(self):
+		"""The salesperson presses Call; with no permission yet, Excom sends the request and says so."""
+		thread = self._thread()
+		self.get_replies.extend([FakeResp(200, PERM_NONE), FakeResp(200, PERM_NONE), FakeResp(200, PERM_NONE_ASKED)])
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			calling.start_call(thread, OFFER, "Administrator")
+		self.assertIn("asked them", str(ctx.exception))
+		asked = [b for u, b in self.posts if u.endswith("/messages")]
+		self.assertEqual(asked[-1]["interactive"]["type"], "call_permission_request")
+		self.assertEqual(self._calls_posted("connect"), [])
 
 	def test_meta_refusal_is_remembered(self):
 		thread = self._thread()

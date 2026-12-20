@@ -1,43 +1,34 @@
-import { useFrappePostCall } from "frappe-react-sdk";
-import { PhoneCall, PhoneForwarded, RefreshCw, ShieldCheck, ShieldQuestion } from "lucide-react";
+import { useFrappeEventListener, useFrappePostCall } from "frappe-react-sdk";
+import { Clock, Loader2, PhoneCall, PhoneIncoming, PhoneOff } from "lucide-react";
 import { toast } from "sonner";
 import { useFrappeGetCall } from "@/lib/api";
+import { cn } from "../ui/utils";
 import { toastError } from "../ErrorDialog";
-import { Button, OverflowMenu } from "../primitives";
+import { Button } from "../primitives";
 import type { ButtonProps } from "../primitives/Button";
 import type { ExcomThread } from "../../types";
 import { useSoftphoneContext } from "./SoftphoneProvider";
+import { CALL_LOOK, type CallState } from "./callLook";
 
 /** What api.whatsapp_calling.permission returns for one WhatsApp conversation. */
 interface CallPermission {
   available: boolean;
+  state?: CallState;
+  say?: string;
   window_open?: boolean;
-  sip?: boolean;
-  status?: "unknown" | "no_permission" | "temporary" | "permanent";
-  expires_on?: string;
   can_call?: boolean;
-  reason?: string;
   can_request?: boolean;
-  request_reason?: string;
-  requests_today?: number;
-  requests_this_week?: number;
-  call_limits?: { time_period: string; max_allowed: number; current_usage: number; limit_expiration_time?: number }[];
-  call_limit_resets_on?: string;
-  unanswered_warning?: boolean;
-  consecutive_unanswered?: number;
-  unanswered_limit?: number;
 }
 
 const DEFAULT_BUTTON_BODY = "Tap below to call us on WhatsApp. Calls to us are free.";
 
 /**
- * "WhatsApp call" on a conversation.
- *
- * Calling the person needs their permission (asked with a call permission request, at most once a
- * day and twice a week), so the menu says where things stand: allowed until when, today's calls
- * against WhatsApp's daily cap, and whether a request can go now. The free direction — the person
- * calling us — is one tap away too: "Send a call button".
- *
+ * One WhatsApp call button. The salesperson only presses it:
+ *  - green: they allow calls, it calls;
+ *  - no permission yet: it sends WhatsApp's permission request and turns amber;
+ *  - amber: asked, waiting for them to tap Allow (it turns green by itself when they do);
+ *  - red: they declined; pressing asks again when WhatsApp allows, or offers a "Call us" button;
+ *  - grey: calling cannot work on this number or now, and pressing says why.
  * Renders nothing unless the conversation is on a WhatsApp number this agent takes calls on.
  */
 export function WhatsAppCallButton({
@@ -54,130 +45,90 @@ export function WhatsAppCallButton({
   const api = useSoftphoneContext();
   const lines = api?.whatsappLines ?? [];
   const thread = (threads ?? []).find((t) => t.channel === "whatsapp" && lines.some((l) => l.account === t.account));
-
   const { data, mutate } = useFrappeGetCall<{ message: CallPermission }>(
     thread ? "excom.excom.api.whatsapp_calling.permission" : null,
     thread ? { thread: thread.name } : undefined,
     thread ? `wa-call-permission:${thread.name}` : null,
-    // Not on every focus: each read may ask Meta. "Check permission again" is the explicit refresh.
-    { revalidateOnFocus: false, dedupingInterval: 60_000 },
+    // Not on every focus: a read may ask Meta. While waiting for their answer, look again every 30 s.
+    {
+      revalidateOnFocus: false,
+      dedupingInterval: 20_000,
+      refreshInterval: (d?: { message: CallPermission }) => (d?.message?.state === "waiting" ? 30_000 : 0),
+    },
   );
+  // The person tapped Allow or Decline: the server says so and the button changes colour at once.
+  useFrappeEventListener("excom:wa_call_permission", (e: { thread?: string }) => {
+    if (thread && e?.thread === thread.name) void mutate();
+  });
   const { call: askPermission, loading: asking } = useFrappePostCall("excom.excom.api.whatsapp_calling.request_permission");
   const { call: sendButton } = useFrappePostCall("excom.excom.api.whatsapp_calling.send_call_button");
-  const { call: recheck } = useFrappePostCall("excom.excom.api.whatsapp_calling.permission");
-
+  const { call: recheck, loading: checking } = useFrappePostCall("excom.excom.api.whatsapp_calling.permission");
   if (!api || !thread) return null;
   const perm = data?.message;
+  const state: CallState = perm?.state ?? "ask";
+  const look = CALL_LOOK[state];
   const busy = api.state.call.phase !== "none";
-  const ready = api.state.lines[thread.account]?.registration === "registered";
-  const daily = perm?.call_limits?.find((l) => l.time_period === "PT24H");
 
-  const call = () => {
-    if (!perm?.can_call) {
-      toast.message(perm?.reason || "They have not allowed calls yet.", {
-        description: perm?.can_request ? "Ask for permission from the menu beside the button." : perm?.request_reason,
-      });
-      return;
-    }
-    api.callWhatsApp(thread.name, thread.account, displayName);
-  };
-
-  const request = async () => {
+  const ask = async () => {
     try {
       await askPermission({ thread: thread.name });
-      toast.success("Permission request sent", { description: "You can call once they tap Allow." });
-      void mutate();
+      toast.success(`Asked ${displayName} for permission to call`, { description: "The button turns green when they tap Allow." });
     } catch (e) {
       toastError(e, "The permission request was not sent");
     }
+    void mutate();
   };
-
-  const offerButton = async () => {
-    const body = window.prompt("Message above the call button", DEFAULT_BUTTON_BODY);
-    if (!body) return;
+  const offerCallUs = async () => {
     try {
-      await sendButton({ thread: thread.name, body, display_text: "Call us" });
-      toast.success("Call button sent");
+      await sendButton({ thread: thread.name, body: DEFAULT_BUTTON_BODY, display_text: "Call us" });
+      toast.success("Sent them a 'Call us' button", { description: "They can call you from it; free for both." });
     } catch (e) {
-      toastError(e, "The call button was not sent");
+      toastError(e, "The 'Call us' button was not sent");
     }
   };
-
-  const status =
-    perm?.status === "permanent"
-      ? "Allowed calls permanently"
-      : perm?.status === "temporary"
-        ? `Allowed calls until ${(perm.expires_on || "").slice(0, 16)}`
-        : perm?.status === "no_permission"
-          ? "Has not allowed calls"
-          : "Permission not checked yet";
-
-  const groups = [
-    [
-      {
-        id: "wa-call",
-        label: "Call on WhatsApp",
-        icon: <PhoneCall />,
-        onSelect: call,
-        disabled: busy || !ready || !perm?.can_call || Boolean(perm?.sip),
-        hint: perm?.sip ? "This number uses SIP" : !ready ? "Not ready in this browser" : perm?.can_call ? undefined : perm?.reason,
-      },
-      {
-        id: "wa-ask",
-        label: "Ask permission to call",
-        icon: <ShieldQuestion />,
-        onSelect: () => void request(),
-        disabled: asking || !perm?.can_request,
-        hint: perm?.can_request ? `${perm?.requests_this_week ?? 0} of 2 sent this week` : perm?.request_reason,
-      },
-      {
-        id: "wa-button",
-        label: "Send a call button",
-        icon: <PhoneForwarded />,
-        onSelect: () => void offerButton(),
-        disabled: !perm?.window_open,
-        hint: perm?.window_open ? "They call you; free for both" : "Only within 24 h of their last message",
-      },
-    ],
-    [
-      {
-        id: "wa-status",
-        label: status,
-        icon: <ShieldCheck />,
-        disabled: true,
-        hint: [
-          daily ? `${daily.current_usage}/${daily.max_allowed} calls today` : "",
-          perm?.unanswered_warning
-            ? `${perm.consecutive_unanswered} unanswered in a row (${perm.unanswered_limit ?? 4} revoke it)`
-            : "",
-        ].filter(Boolean).join(" · ") || undefined,
-      },
-      {
-        id: "wa-refresh",
-        label: "Check permission again",
-        icon: <RefreshCw />,
-        onSelect: () =>
-          void recheck({ thread: thread.name, refresh: 1 })
-            .then(() => mutate())
-            .catch((e: unknown) => toastError(e, "WhatsApp could not be asked")),
-      },
-    ],
-  ];
-
+  const press = async () => {
+    if (state === "allowed") {
+      api.callWhatsApp(thread.name, thread.account, displayName);
+      return;
+    }
+    if (state === "ask") return ask();
+    if (state === "rejected" && perm?.can_request) {
+      if (window.confirm(`${displayName} declined calls before. Ask again?`)) await ask();
+      return;
+    }
+    // Grey, amber or red with nothing to send: look again (it may have changed), then say where it stands.
+    let now = perm;
+    try {
+      const r = (await recheck({ thread: thread.name, refresh: 1 })) as { message: CallPermission };
+      now = r.message;
+      void mutate({ message: now }, { revalidate: false });
+    } catch {
+      /* say what is known */
+    }
+    if (now?.state === "allowed") {
+      api.callWhatsApp(thread.name, thread.account, displayName);
+      return;
+    }
+    const canOffer = now?.window_open && (now?.state === "rejected" || now?.state === "cannot_ask");
+    toast.message(now?.say || "WhatsApp calling is not possible now.", {
+      action: canOffer ? { label: "Send 'Call us' button", onClick: () => void offerCallUs() } : undefined,
+    });
+  };
+  const working = asking || checking;
+  const Icon = working ? Loader2 : look.icon === "wait" ? Clock : look.icon === "off" ? PhoneOff : look.icon === "ask" ? PhoneIncoming : PhoneCall;
   return (
-    <div className="inline-flex">
-      <Button
-        variant="ghost"
-        size={size}
-        disabled={busy}
-        onClick={call}
-        className="rounded-r-none"
-        title={perm?.can_call ? "WhatsApp call" : perm?.reason || "WhatsApp call"}
-      >
-        <PhoneCall className="size-4 text-crayon-green-text" />
-        {label ?? "WhatsApp call"}
-      </Button>
-      <OverflowMenu label="WhatsApp call options" className="rounded-l-none border-l-0" groups={groups} />
-    </div>
+    <Button
+      variant="default"
+      size={size}
+      disabled={busy || working}
+      onClick={() => void press()}
+      className={look.cls}
+      title={perm?.say || "WhatsApp call"}
+      aria-label={`${look.label}${perm?.say ? `: ${perm.say}` : ""}`}
+      data-state={state}
+    >
+      <Icon className={cn("size-4", working && "animate-spin", state === "ask" && "text-crayon-green-text")} />
+      {label ?? look.label}
+    </Button>
   );
 }
