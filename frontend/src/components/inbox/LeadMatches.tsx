@@ -23,18 +23,20 @@ export interface LeadMatch {
  * Under the chats a search found: the leads it found that are not in the list, chat or not. Every lead is
  * reachable from the Inbox. A lead with no chat yet has the sand colour used for every empty chat.
  */
-export function LeadMatches({ q, shown }: { q: string; shown: Set<string> }) {
+export function LeadMatches({ q, owner = "", shown }: { q: string; owner?: string; shown: Set<string> }) {
   const { openRecord } = useInbox();
   const term = q.trim();
+  const on = term.length >= 2 || Boolean(owner);
   const { data, isLoading } = useFrappeGetCall<{ message: LeadMatch[] }>(
-    term.length >= 2 ? "excom.excom.api.record.search_leads" : null,
-    term.length >= 2 ? { q: term } : undefined,
-    term.length >= 2 ? `lead-search:${term}` : null,
+    on ? "excom.excom.api.record.search_leads" : null,
+    on ? { q: term, owner, limit: owner && !term ? 100 : 20 } : undefined,
+    on ? `lead-search:${term}:${owner}` : null,
     { revalidateOnFocus: false, dedupingInterval: 10_000 },
   );
   const { call: openLead, loading: opening } = useFrappePostCall("excom.excom.api.record.open_lead");
-  if (term.length < 2) return null;
-  const rows = (data?.message ?? []).filter((r) => !r.omni_identity || !shown.has(r.omni_identity));
+  if (!on) return null;
+  // Filtered by owner without a search: their chats are listed above, so here only the leads with no chat.
+  const rows = (data?.message ?? []).filter((r) => (!r.omni_identity || !shown.has(r.omni_identity)) && (term || !r.has_chat));
   if (!rows.length && !isLoading) return null;
   const open = async (r: LeadMatch) => {
     try {
@@ -48,7 +50,7 @@ export function LeadMatches({ q, shown }: { q: string; shown: Set<string> }) {
     <div aria-label="Leads" className="border-t border-border">
       <div className="flex items-center gap-1.5 px-3 h-8 text-xs text-ink-3 bg-surface-sunken">
         <UserRound className="size-3.5" />
-        <span className="flex-1">Leads</span>
+        <span className="flex-1">{term ? "Leads" : `Leads with no chat yet${rows.length >= 100 ? " (latest 100)" : ""}`}</span>
         {(isLoading || opening) && <Loader2 className="size-3.5 animate-spin" />}
       </div>
       {rows.map((r) => (

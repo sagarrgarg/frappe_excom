@@ -23,6 +23,8 @@ export function useThreads(
   lane: string = "",
   /** A mail folder (lib/mailFolders.ts); blank is the inbox. */
   folder: string = "",
+  /** Whose leads (Lead owner): a user, "__none__", or blank for everyone. */
+  leadOwner: string = "",
 ) {
   const params: Record<string, string | number> = { search, limit: 100, team };
   if (folder && folder !== "inbox") params.folder = folder;
@@ -34,6 +36,7 @@ export function useThreads(
   if (dateFrom) params.date_from = dateFrom;
   if (dateTo) params.date_to = dateTo;
   if (lane) params.lane = lane;
+  if (leadOwner) params.lead_owner = leadOwner;
 
   const { data, error, isLoading, mutate } = useFrappeGetCall<{
     message: ExcomThread[];

@@ -328,20 +328,27 @@ def _lead_identity(lead: str) -> str | None:
 
 
 @frappe.whitelist()
-def search_leads(q: str = "", limit: int = 20) -> list:
-	"""Leads matching a name, company, email or number, chat or not, for the Inbox search. Only leads the user
-	may read (Lead permission and Excom's visibility rules). Two characters at least."""
+def search_leads(q: str = "", limit: int = 20, owner: str = "") -> list:
+	"""Leads matching a name, company, email or number, chat or not, for the Inbox search; or, with `owner` (a
+	user, or "__none__"), that owner's leads. Only leads the user may read (Lead permission and Excom's
+	visibility rules). A search needs two characters at least."""
 	_check_excom_access()
 	q = (q or "").strip()
-	if len(q) < 2:
+	if len(q) < 2 and not owner:
 		return []
-	digits = "".join(ch for ch in q if ch.isdigit())
-	like = f"%{q}%"
-	ors = [["lead_name", "like", like], ["company_name", "like", like], ["email_id", "like", like]]
-	if len(digits) >= 5:
-		ors += [[f, "like", f"%{digits}%"] for f in ("mobile_no", "phone", "whatsapp_no")]
-	rows = frappe.get_list("Lead", or_filters=ors, fields=["name", "lead_name", "company_name", "mobile_no", "email_id",
-		"status", "lead_owner", "modified"], order_by="modified desc", limit_page_length=min(int(limit or 20), 50))
+	ors, filters = [], {}
+	if len(q) >= 2:
+		digits = "".join(ch for ch in q if ch.isdigit())
+		like = f"%{q}%"
+		ors = [["lead_name", "like", like], ["company_name", "like", like], ["email_id", "like", like]]
+		if len(digits) >= 5:
+			ors += [[f, "like", f"%{digits}%"] for f in ("mobile_no", "phone", "whatsapp_no")]
+	if owner:
+		filters["lead_owner"] = ["is", "not set"] if owner == "__none__" else owner
+		filters["status"] = ["not in", ("Converted", "Do Not Contact")]
+	rows = frappe.get_list("Lead", filters=filters, or_filters=ors or None, fields=["name", "lead_name", "company_name",
+		"mobile_no", "email_id", "status", "lead_owner", "modified"], order_by="modified desc",
+		limit_page_length=min(int(limit or 20), 100))
 	ids = {r.name: _lead_identity(r.name) for r in rows}
 	with_chat = set(frappe.get_all("Excom Thread", {"omni_identity": ["in", [i for i in ids.values() if i] or [""]]},
 		pluck="omni_identity", distinct=True))
@@ -371,3 +378,14 @@ def open_lead(lead: str) -> str:
 		frappe.throw(_("This lead has no phone number or email to open a chat with."))
 	frappe.db.commit()
 	return made
+
+
+@frappe.whitelist()
+def lead_owners() -> list:
+	"""Who owns open leads, with how many, for the Inbox's owner filter. Most leads first."""
+	_check_excom_access()
+	from excom.excom.services.crm_gateway import open_lead_counts_by_owner
+
+	counts = open_lead_counts_by_owner()
+	return sorted(({"user": u, "name": frappe.utils.get_fullname(u) or u, "leads": n} for u, n in counts.items() if u),
+		key=lambda o: (-o["leads"], o["name"]))

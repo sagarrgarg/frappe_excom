@@ -3,6 +3,7 @@ import { Menu, menuItemClass } from "../primitives";
 import { useInbox } from "../shell/InboxProvider";
 import { viewPredicate, type SavedView } from "../../lib/views";
 import { InboxSwitcher } from "./AccountPane";
+import { OwnerPicker } from "./OwnerPicker";
 import { cn } from "../ui/utils";
 
 /**
@@ -75,6 +76,8 @@ export function ViewList() {
           </Menu.Content>
         </Menu.Portal>
       </Menu.Root>
+      <span className="text-border-strong" aria-hidden>·</span>
+      <OwnerPicker />
       <span className="text-xs text-ink-3 tabular-nums ml-auto shrink-0">{contacts.length}</span>
     </div>
   );

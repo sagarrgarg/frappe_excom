@@ -138,7 +138,7 @@ export function InboxProvider({ children }: { children: React.ReactNode }) {
   const inFolder = Boolean(filters.folder && filters.folder !== "inbox");
   const lane = inFolder ? "" : filters.lane === "other" ? "other" : filters.q || filters.archived === "1" ? "" : "focused";
   const { unifiedContacts, isLoading, refresh, error: listErr } = useThreads(
-    filters.q, filters.team, filters.broadcast, filters.bstatus, filters.channel, filters.account, filters.from, filters.to, filters.archived === "1" && !inFolder, true, lane, filters.folder
+    filters.q, filters.team, filters.broadcast, filters.bstatus, filters.channel, filters.account, filters.from, filters.to, filters.archived === "1" && !inFolder, true, lane, filters.folder, filters.owner
   );
   const contacts = useMemo(() => {
     const pred = viewPredicate(view);

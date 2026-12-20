@@ -190,7 +190,7 @@ export function ThreadList({ className }: { className?: string }) {
           ))
         )}
         {/* Every lead is in the Inbox: a search also lists the leads it found, chat or not. */}
-        {!folder && <LeadMatches q={filters.q || ""} shown={new Set(contacts.map((c) => c.id))} />}
+        {!folder && <LeadMatches q={filters.q || ""} owner={filters.owner} shown={new Set(contacts.map((c) => c.id))} />}
       </div>
     </section>
   );

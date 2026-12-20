@@ -14,7 +14,7 @@ def _identity_of(lead):
 	return frappe.db.get_value("Omni Identity Link", {"linked_doctype": "Lead", "linked_name": lead}, "parent")
 
 
-class TestInboxPeople(FrappeTestCase):
+class _PeopleCase(FrappeTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		leads = frappe.get_all("Lead", {"first_name": ["like", "QA Ppl %"]}, pluck="name")
@@ -28,6 +28,8 @@ class TestInboxPeople(FrappeTestCase):
 			frappe.delete_doc("Lead", lead, force=True, ignore_permissions=True)
 		frappe.db.commit()
 
+
+class TestInboxPeople(_PeopleCase):
 	def test_a_lead_with_no_chat_is_found_by_name_or_number(self):
 		quiet = _lead("QA Ppl Ramesh Traders", "+919811100201", company_name="QA Ppl Ramesh Traders Pvt")
 		found = record.search_leads("Ramesh Trad")
@@ -62,3 +64,44 @@ class TestInboxPeople(FrappeTestCase):
 		self.assertTrue(opened)
 		self.assertEqual(_identity_of(lead.name), opened)
 		self.assertEqual(record.open_lead(lead.name), opened)  # the same one next time
+
+
+class TestOwnerFilter(_PeopleCase):
+	"""A manager filters the Inbox by who owns the lead (Lead owner, not who the chat is assigned to)."""
+
+	def _chat(self, lead):
+		acc = frappe.get_all("Excom Thread", fields=["channel", "account_doctype", "account"], limit=1)
+		if not acc:
+			self.skipTest("needs one thread on the site to copy its account")
+		t = frappe.get_doc({"doctype": "Excom Thread", "omni_identity": _identity_of(lead.name), "status": "Open",
+			"thread_key": f"qa-ppl-{lead.name}", "last_message_at": frappe.utils.now_datetime(), **acc[0]})
+		t.flags.ignore_mandatory = True
+		return t.insert(ignore_permissions=True).name
+
+	def test_chats_and_leads_by_owner(self):
+		from excom.excom.api.chat import get_threads
+
+		mine = _lead("QA Ppl Owned By Admin", "+919811100211")
+		theirs = _lead("QA Ppl Owned By Guest", "+919811100212")
+		nobody = _lead("QA Ppl Owned By Nobody", "+919811100213")
+		quiet = _lead("QA Ppl Admin No Chat", "+919811100214")
+		frappe.db.set_value("Lead", mine.name, "lead_owner", "Administrator")
+		frappe.db.set_value("Lead", quiet.name, "lead_owner", "Administrator")
+		frappe.db.set_value("Lead", theirs.name, "lead_owner", "Guest")
+		frappe.db.set_value("Lead", nobody.name, "lead_owner", None)
+		chats = {lead.name: self._chat(lead) for lead in (mine, theirs, nobody)}
+		names = lambda rows: {r["name"] for r in rows}  # noqa: E731
+		admin = names(get_threads(lead_owner="Administrator", limit=500))
+		self.assertIn(chats[mine.name], admin)
+		self.assertNotIn(chats[theirs.name], admin)
+		none = names(get_threads(lead_owner="__none__", limit=500))
+		self.assertIn(chats[nobody.name], none)
+		self.assertNotIn(chats[mine.name], none)
+		# the owner's leads with no chat, for under the list
+		leads = {r["lead"]: r for r in record.search_leads(owner="Administrator", limit=50)}
+		self.assertIn(quiet.name, leads)
+		self.assertFalse(leads[quiet.name]["has_chat"])
+		self.assertNotIn(theirs.name, leads)
+		owners = {o["user"]: o for o in record.lead_owners()}
+		self.assertGreaterEqual(owners["Administrator"]["leads"], 2)
+		self.assertTrue(owners["Administrator"]["name"])

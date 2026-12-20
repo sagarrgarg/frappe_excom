@@ -203,9 +203,12 @@ def get_threads(
     archived: int = 0,
     lane: str = "",
     folder: str = "",
+    lead_owner: str = "",
 ):
     """
     Inbox query: returns threads ordered by last_message_at.
+    lead_owner: only people whose Lead this user owns ("__none__": a Lead with no owner). The owner of
+    the lead, not who the chat is assigned to: a manager's "whose leads".
     folder: a mail folder (drafts, scheduled, sent, archive, spam, trash; see
     channels/email/mailbox.folder_where). Blank or "inbox" is the inbox. Sent is ordered by our
     last message; Drafts rows carry the draft's subject as their preview.
@@ -279,6 +282,16 @@ def get_threads(
             " )"
         )
         params["broadcast"] = broadcast
+
+    if lead_owner:
+        owned = "IFNULL(ld.lead_owner, '') = ''" if lead_owner == "__none__" else "ld.lead_owner = %(lead_owner)s"
+        conditions += (
+            " AND t.omni_identity IN ("
+            "   SELECT ol.parent FROM `tabOmni Identity Link` ol JOIN `tabLead` ld ON ld.name = ol.linked_name"
+            f"   WHERE ol.linked_doctype = 'Lead' AND {owned}"
+            " )"
+        )
+        params["lead_owner"] = lead_owner
 
     from excom.excom.services import inbox_lane
 

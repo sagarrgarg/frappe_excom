@@ -27,10 +27,12 @@ export interface InboxFilters {
   lane: string;
   /** A mail folder (drafts, scheduled, sent, archive, spam, trash; lib/mailFolders.ts); blank is the inbox. */
   folder: string;
+  /** Whose leads: a user, "__none__" (no owner) or blank (everyone). The Lead's owner, not the chat's assignee. */
+  owner: string;
 }
 
 export const EMPTY_FILTERS: InboxFilters = {
-  q: "", channel: "", account: "", team: "", tags: [], broadcast: "", bstatus: "", from: "", to: "", company: "", archived: "", kind: "", lane: "", folder: "",
+  q: "", channel: "", account: "", team: "", tags: [], broadcast: "", bstatus: "", from: "", to: "", company: "", archived: "", kind: "", lane: "", folder: "", owner: "",
 };
 
 export const CHIP_KEYS: (keyof InboxFilters)[] = ["channel", "account", "team", "tags", "broadcast", "bstatus", "from", "to", "company", "archived", "kind"];
@@ -65,6 +67,7 @@ export function filtersFromParams(sp: URLSearchParams): InboxFilters {
     kind: sp.get("kind") || "",
     lane: sp.get("lane") || "",
     folder: sp.get("folder") || "",
+    owner: sp.get("owner") || "",
   };
 }
 
@@ -84,6 +87,7 @@ export function paramsFromFilters(f: InboxFilters): URLSearchParams {
   if (f.kind) sp.set("kind", f.kind);
   if (f.lane) sp.set("lane", f.lane);
   if (f.folder && f.folder !== "inbox") sp.set("folder", f.folder);
+  if (f.owner) sp.set("owner", f.owner);
   return sp;
 }
 

@@ -34,5 +34,7 @@ describe("views", () => {
   it("a mail folder rides in the URL; the inbox is the default and not written", () => {
     expect(filtersFromParams(paramsFromFilters({ ...EMPTY_FILTERS, account: "RBColour Info", folder: "sent" })).folder).toBe("sent");
     expect(paramsFromFilters({ ...EMPTY_FILTERS, folder: "inbox" }).has("folder")).toBe(false);
+    expect(filtersFromParams(paramsFromFilters({ ...EMPTY_FILTERS, owner: "__none__" })).owner).toBe("__none__");
+    expect(paramsFromFilters(EMPTY_FILTERS).has("owner")).toBe(false);
   });
 });
