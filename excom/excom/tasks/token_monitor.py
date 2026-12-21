@@ -18,10 +18,13 @@ def check_token_expiry() -> None:
 
 
 def _check_email_token_expiry() -> None:
-    """Check Gmail OAuth tokens (stored per-account) for revocation risk."""
+    """Check Gmail OAuth tokens (stored per-account) for revocation risk.
+
+    Only Gmail signs in with a refresh token. A JMAP mailbox uses its own credentials and never has one, so it
+    is left out: asking it for one raised a false "re-authorize" alert every day for a working mailbox."""
     email_accounts = frappe.get_all(
         "Excom Channel Account",
-        filters={"channel": "email", "status": "Active", "email_authorized": 1},
+        filters={"channel": "email", "status": "Active", "email_authorized": 1, "email_provider": ["!=", "JMAP"]},
         fields=["name", "account_name"],
     )
 
