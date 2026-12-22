@@ -595,7 +595,8 @@ def find_people(task, agent) -> str:
 	titles = people_titles()
 	found, used = people_search(company.domain, titles, limit=10)
 	made = linked = 0
-	for c in pick(found, titles, n, company.name):
+	kept = pick(found, titles, n, company.name)
+	for c in kept:
 		p = enrich_one(c, company.domain)
 		if not p and c.get("linkedin_url"):
 			p = _merge(None, c)  # nothing more from the providers, but the LinkedIn link is worth keeping
@@ -614,8 +615,12 @@ def find_people(task, agent) -> str:
 		company.db_set("status", "Contacts found", update_modified=False)
 	_verify_new(agent, company.name)
 	_observe(company.name, None, {"CONTACT_FOUND": 1 if made else None}, used or "none", task)
-	return _("{0}: {1} people found by {2}, {3} already known").format(company.company_name, made,
+	out = _("{0}: {1} people found by {2}, {3} already known").format(company.company_name, made,
 		PROVIDER_LABEL.get(used or "", _("nobody")), linked)
+	if used:
+		# "0 found" alone cannot tell "the provider has nobody" from "everyone it listed was dropped"
+		out += "; " + _("{0} listed {1}, kept {2}").format(PROVIDER_LABEL.get(used, used), len(found), len(kept))
+	return out
 
 
 # ── promotion: research becomes CRM ──────────────────────────────────────────
@@ -775,11 +780,18 @@ def _alike(name: str, other: str | None, country: str | None) -> float:
 
 
 def pick_website(name: str, found: list[dict], country: str | None = None) -> tuple[dict | None, str]:
-	"""The one company Apollo found that is clearly this one, or None and why not, in plain words."""
-	scored = sorted(((_alike(name, f.get("name"), country), f) for f in found or []
-		if f.get("domain") and f["domain"] not in NOT_A_WEBSITE and f["domain"] not in FREE_MAIL),
-		key=lambda x: -x[0])  # fmt: skip
+	"""The one company Apollo found that is clearly this one, or None and why not, in plain words. A
+	directory, marketplace, social network or other site that is not a company's own is never its website."""
+	from excom.excom_ai.tools.discovery import is_junk
+
+	found = [f for f in found or [] if f.get("domain") and f["domain"] not in FREE_MAIL]
+	own = [f for f in found if f["domain"] not in NOT_A_WEBSITE and not is_junk(f["domain"])]
+	scored = sorted(((_alike(name, f.get("name"), country), f) for f in own), key=lambda x: -x[0])
 	close = [(score, f) for score, f in scored if score >= SAME_COMPANY]
+	if not close and len(own) < len(found):
+		junk = [f["domain"] for f in found if f not in own and _alike(name, f.get("name"), country) >= SAME_COMPANY]
+		if junk:
+			return None, _("the only match is a directory or marketplace, not its own site: {0}").format(", ".join(junk[:3]))
 	if not close:
 		near = scored[0][1].get("name") if scored else None
 		return None, _("the nearest was {0}").format(near) if near else _("no company of that name")

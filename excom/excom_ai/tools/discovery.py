@@ -133,6 +133,7 @@ JUNK_DOMAINS = tuple(re.compile(p, re.I) for p in (
 	r"(^|\.)(wikipedia|wikidata|reddit|quora|medium|substack|forbes|bloomberg|reuters)\.",
 	r"(^|\.)(yelp|yellowpages|paginasamarillas|seccionamarilla|cylex|hotfrog|infoisinfo|empresite|einforma|axesor)\.",
 	r"(^|\.)(kompass|europages|dnb|zoominfo|crunchbase|opencorporates|guiamais|econodata|apontador|cnpj|dun)\.",
+	r"(^|\.)(cataloxy|infobel|cybo|dateas|datosperu|universidadperu|bizapedia|nexdu|businesslist|tuugo|brownbook)\.",
 	r"(^|\.)(panjiva|importgenius|volza|zauba|trademap|52wmb|importkey|tradeatlas|seair|exportgenius|eximpedia)\.",
 	r"(^|\.)(indeed|glassdoor|computrabajo|occ|bumeran|infojobs|jooble)\.",
 	r"(^|\.)(google|bing|yahoo|duckduckgo|apple|microsoft|wordpress|wix|blogspot|issuu|scribd|slideshare)\.",

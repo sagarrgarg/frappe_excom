@@ -141,6 +141,19 @@ class TestAdapters(FrappeTestCase):
 		self.assertIsNone(research.pick_website("DIMERC PERU SAC", [{"name": "Dimerc", "domain": "dimerc.pe"},
 			{"name": "Dimerc SA", "domain": "dimerc.cl"}], "Peru")[0])
 
+	def test_a_directory_is_never_a_companys_website(self):
+		name = "OPERADORA DE CIUDAD JUAREZ SA DE CV"
+		listed = [{"name": "Operadora de Ciudad Juarez", "domain": "cataloxy.mx"}]
+		found, why = research.pick_website(name, listed, "Mexico")
+		self.assertIsNone(found)
+		self.assertIn("cataloxy.mx", why)
+		for junk in ("kompass.com", "paginasamarillas.com.mx", "volza.com", "facebook.com"):
+			self.assertIsNone(research.pick_website(name, [{"name": "Operadora de Ciudad Juarez", "domain": junk}], "Mexico")[0],
+				junk)
+		# its own site, listed beside a directory, is still found
+		self.assertEqual(research.pick_website(name, [*listed, {"name": "Operadora de Ciudad Juarez", "domain": "ocj.mx"}],
+			"Mexico")[0]["domain"], "ocj.mx")
+
 	def test_apollo_account_problems_refuse_and_are_kept(self):
 		apollo = self.tool(pt.Apollo)
 		with patch.object(frappe.db, "set_value") as sv, post(403, {"error_details": {"code": "API_INACCESSIBLE"}}):
@@ -317,6 +330,7 @@ class TestFindPeople(FrappeTestCase):
 		self.assertEqual([s["subject"][1] for s in specs], [c.name])
 		out = self.run_now(tasks.add(a.name, "find_people", subject=("Excom AI Company", c.name)))
 		self.assertIn("2 people found by Apollo", out)
+		self.assertIn("Apollo listed 3, kept 2", out)  # the intern with no email is the one dropped
 		people = self.people(c.name)
 		self.assertEqual(set(people), {"Carlos", "Lucía"})  # the intern with no email is skipped
 		carlos, lucia = people["Carlos"], people["Lucía"]

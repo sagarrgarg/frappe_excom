@@ -877,6 +877,8 @@ A second review of the engine (same day) hardened it:
 - **1H, monitoring** (`monitor.py`): the live view, alerts (hourly), the morning digest, sampling of Auto actions with demotion, promotion suggestions, the weekly coach, handover, and the eval gate on model or effort changes.
 - **1I, Harvey** (`harvey_import.py`, run only on request): companies, contacts, approved and pending emails, conversations, opt-outs and do-not-contact; an undo removes what it made. The test against the local Harvey database matches its counts.
 
+The Sales agent's whole flow, stage by stage, and the gaps found against it in its first Live days, are in [sales_agent_ideal_flow.md](sales_agent_ideal_flow.md).
+
 ### Phase 2: the generic builder and other types
 
 | Step | Builds | Done when |

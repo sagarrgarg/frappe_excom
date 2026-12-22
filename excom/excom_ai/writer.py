@@ -140,6 +140,9 @@ def subject_variant(step_row, enrollment: str) -> str | None:
 @registry.task_kind("write_sequence", priority=registry.PRIORITY["write"], effort="write")
 def write_sequence(task, agent) -> str:
 	enrollment = frappe.get_doc("Excom AI Enrollment", task.subject_name)
+	if enrollment.status not in ("Active", "Paused"):
+		# stopped before it was written (a reply, an opt-out, or the agent's Shadow run ended): nothing to write
+		return _("{0}: the sequence stopped ({1})").format(enrollment.name, enrollment.stop_reason or enrollment.status)
 	sequence = frappe.get_doc("Excom AI Sequence", enrollment.sequence)
 	person = frappe.get_doc("Excom AI Person", enrollment.person) if enrollment.person else None
 	company = frappe.get_doc("Excom AI Company", enrollment.company) if enrollment.company else None

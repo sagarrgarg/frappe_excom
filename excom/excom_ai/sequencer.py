@@ -5,7 +5,9 @@
 Enrolling: each tick a working agent takes ready people (verified address, consent not blocked)
 from its best-fitting researched companies, one person per company, as many as its mailboxes have
 room for today, and enrols them in its sequence; the writer then writes their emails. In Shadow
-nothing is promoted into the CRM; a Lead is made when a Live agent is about to send.
+nothing is promoted into the CRM; a Lead is made when a Live agent is about to send. When the agent
+goes Live, its Shadow enrolments that never sent anything are closed and their companies enrolled
+again, so the rehearsal never strands a company (`end_shadow_run`).
 
 Sending: approving a cold email does not send it at once. The sender (`send_due`, every tick)
 sends what is due, at most 8 a run, 4 to 15 seconds apart, as the agent's own user:
@@ -131,7 +133,8 @@ def enrol_ready(agent, limit: int | None = None) -> list[str]:
 		WHERE c.agent = %(agent)s AND c.status NOT IN ('Excluded', 'Promoted') AND IFNULL(c.company_stop, 0) = 0
 			AND IFNULL(c.fit_score, 0) >= %(fit)s AND p.status = 'Ready' AND p.email_status IN ('Verified', 'Risky')
 			AND IFNULL(p.consent_verdict, 'Unknown') != 'Blocked'
-			AND NOT EXISTS (SELECT 1 FROM `tabExcom AI Enrollment` e WHERE e.company = p.company)
+			AND NOT EXISTS (SELECT 1 FROM `tabExcom AI Enrollment` e WHERE e.company = p.company
+				AND NOT (e.status = 'Stopped' AND IFNULL(e.shadow, 0) = 1))
 		ORDER BY c.fit_score DESC, p.is_inbox ASC, p.creation ASC""", {"agent": agent.name, "fit": FIT_TO_ENROL}, as_dict=True)
 	if research.people_finder_only(agent):
 		# "Email only named people": shared inboxes and guessed or published addresses are never enrolled
@@ -155,10 +158,34 @@ def enrol_ready(agent, limit: int | None = None) -> list[str]:
 				continue
 		enr = frappe.get_doc({"doctype": "Excom AI Enrollment", "agent": agent.name, "sequence": seq, "person": r.name,
 			"company": r.company, "lead": lead, "language": r.language, "status": "Active", "current_step": 0,
+			"shadow": 1 if agent.status == "Shadow" else 0,
 			"prospect": frappe.db.get_value("Excom AI Company", r.company, "prospect")}).insert(ignore_permissions=True)
 		tasks.add(agent.name, "write_sequence", subject=("Excom AI Enrollment", enr.name))
 		made.append(enr.name)
 	return made
+
+
+REHEARSAL = ("Shadow", "Rejected", "Cancelled", "Expired")
+
+
+def end_shadow_run(agent) -> list[str]:
+	"""A Live agent's enrolments from its Shadow run that never sent anything are closed (Stopped, marked
+	Shadow), so their companies are enrolled again under Live: a Lead is made, the sequence is written
+	fresh and goes out under the send policy. The Shadow drafts are kept as they are, for the comparison.
+	An enrolment counts as Shadow by its mark or, if it predates the mark, by its Shadow drafts."""
+	names = frappe.db.sql_list("""SELECT e.name FROM `tabExcom AI Enrollment` e
+		WHERE e.agent = %(agent)s AND e.status = 'Active'
+			AND (IFNULL(e.shadow, 0) = 1 OR EXISTS (SELECT 1 FROM `tabExcom AI Proposal` p
+				WHERE p.enrollment = e.name AND p.status = 'Shadow'))
+			AND NOT EXISTS (SELECT 1 FROM `tabExcom AI Proposal` p
+				WHERE p.enrollment = e.name AND p.status NOT IN %(rehearsal)s)""",
+		{"agent": agent.name, "rehearsal": REHEARSAL})
+	for name in names:
+		enr = frappe.get_doc("Excom AI Enrollment", name)
+		enr.status, enr.shadow = "Stopped", 1
+		enr.stop_reason = _("Written in Shadow; written again now that {0} is Live").format(agent.agent_name)
+		enr.save(ignore_permissions=True)
+	return names
 
 
 # ── sending ──────────────────────────────────────────────────────────────────
@@ -252,6 +279,8 @@ def plan(agent) -> list[dict]:
 	"""Each tick: enrol ready people (Live: within today's room; Shadow: a few to compare), and send
 	what is due."""
 	specs = []
+	if agent.status == "Live":
+		end_shadow_run(agent)
 	if agent.status in ("Live", "Shadow"):
 		enrol_ready(agent)
 	if agent.status == "Live" and frappe.db.exists("Excom AI Proposal", {"agent": agent.name, "status": ["in", ("Approved", "Edited")],

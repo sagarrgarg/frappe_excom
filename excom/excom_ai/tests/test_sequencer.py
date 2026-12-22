@@ -145,6 +145,51 @@ class TestSequencer(FrappeTestCase):
 		self.assertLessEqual(room, 5)
 		self.assertEqual(len(sequencer.enrol_ready(a)), min(7, room))
 
+	def test_going_live_writes_again_for_people_enrolled_in_shadow(self):
+		a = self.agent(status="Shadow")
+		person = self.ready_people(a, n=1)[0]
+		[old] = sequencer.enrol_ready(a)
+		self.assertEqual(frappe.db.get_value("Excom AI Enrollment", old, "shadow"), 1)
+		# enrolled before the mark existed, as on sites today: its Shadow drafts are what tell
+		frappe.db.set_value("Excom AI Enrollment", old, "shadow", 0)
+		t = frappe.get_doc("Excom AI Task", tasks.add(a.name, "echo", dedupe_key=f"seq{self.n}"))
+		drafts = [proposals.propose(t, a, "send_email", policy_action="first_email" if s == 1 else "follow_up_email",
+			payload={"subject": f"paso {s}", "body": "Hola."}, enrollment=old, step=s, kind="Sequence",
+			to_email=person.email, channel_account=self.box.name) for s in (1, 2, 3)]
+		self.assertEqual({frappe.db.get_value("Excom AI Proposal", d, "status") for d in drafts}, {"Shadow"})
+
+		a.db_set("status", "Live")
+		a = frappe.get_doc("Excom AI Agent", a.name)
+		sequencer.plan(a)
+		row = frappe.db.get_value("Excom AI Enrollment", old, ["status", "stop_reason", "shadow"], as_dict=True)
+		self.assertEqual((row.status, row.shadow), ("Stopped", 1))
+		self.assertIn("Shadow", row.stop_reason)
+		# the Shadow drafts stay as they were, for the comparison
+		self.assertEqual({frappe.db.get_value("Excom AI Proposal", d, "status") for d in drafts}, {"Shadow"})
+		# a writing task still queued for the closed enrolment writes nothing
+		from excom.excom_ai import writer
+
+		w = frappe.get_doc("Excom AI Task", tasks.add(a.name, "write_sequence", subject=("Excom AI Enrollment", old)))
+		self.assertIn("stopped", writer.write_sequence(w, a))
+		self.assertEqual(frappe.db.count("Excom AI Proposal", {"enrollment": old}), 3)
+		new = frappe.get_all("Excom AI Enrollment", {"agent": a.name, "company": person.company, "status": "Active"},
+			["name", "lead", "shadow"])
+		self.assertEqual(len(new), 1, "the company is enrolled again, under Live")
+		self.assertTrue(new[0].lead, "Live makes the Lead")
+		self.assertEqual(new[0].shadow, 0)
+		self.assertTrue(frappe.db.exists("Excom AI Task", {"agent": a.name, "kind": "write_sequence",
+			"subject_name": new[0].name}), "its sequence is written fresh")
+		sequencer.plan(frappe.get_doc("Excom AI Agent", a.name))
+		self.assertEqual(frappe.db.count("Excom AI Enrollment", {"agent": a.name, "company": person.company}), 2,
+			"running again changes nothing")
+
+	def test_a_live_enrolment_is_never_closed_as_shadow(self):
+		a = self.agent()
+		enr, _person, props = self.enrolled(a)
+		self.assertNotEqual(frappe.db.get_value("Excom AI Proposal", props[1], "status"), "Shadow")
+		sequencer.plan(a)
+		self.assertEqual(frappe.db.get_value("Excom AI Enrollment", enr.name, ["status", "shadow"]), ("Active", 0))
+
 	# ---- sending
 
 	def enrolled(self, agent):

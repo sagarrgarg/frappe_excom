@@ -14,6 +14,7 @@
   "cb1",
   "status",
   "stop_reason",
+  "shadow",
   "thread",
   "language",
   "current_step",
@@ -86,6 +87,14 @@
    "label": "Stop Reason"
   },
   {
+   "default": "0",
+   "description": "Enrolled while the agent was in Shadow, so its drafts were a rehearsal. When the agent goes Live it is closed and the company is enrolled again.",
+   "fieldname": "shadow",
+   "fieldtype": "Check",
+   "label": "Written in Shadow",
+   "read_only": 1
+  },
+  {
    "fieldname": "thread",
    "fieldtype": "Link",
    "label": "Conversation",
@@ -136,7 +145,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-10 10:00:00.000000",
+ "modified": "2026-12-22 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Excom AI",
  "name": "Excom AI Enrollment",
