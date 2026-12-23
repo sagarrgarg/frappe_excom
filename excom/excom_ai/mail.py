@@ -213,15 +213,18 @@ def pause(account: str, reason: str) -> None:
 
 def photo_cards(items: list[str], limit: int = 3) -> str:
 	"""Up to `limit` product cards (photo, name, a line of facts) as email-safe HTML. Items without a
-	photo are skipped: a card without a picture is not a photo card."""
+	photo are skipped: a card without a picture is not a photo card. Each product is shown once, even
+	when the list names it more than once."""
 	cards = []
-	for code in items:
+	for code in dict.fromkeys(items):
 		it = frappe.db.get_value("Item", code, ["item_name", "image", "description", "weight_per_unit", "weight_uom"],
 			as_dict=True)
 		if not it or not it.image:
 			continue
 		src = it.image if it.image.startswith("http") else get_url(it.image)
-		facts = frappe.utils.escape_html(frappe.utils.strip_html_tags(it.description or "")[:90])
+		facts = frappe.utils.strip_html_tags(it.description or "").strip()
+		# a description that only repeats the name is not printed under it again
+		facts = "" if facts.lower() == (it.item_name or "").strip().lower() else frappe.utils.escape_html(facts[:90])
 		cards.append(
 			f'<td style="padding:6px;vertical-align:top;width:{100 // limit}%">'
 			f'<img src="{src}" alt="{frappe.utils.escape_html(it.item_name)}" width="160" '

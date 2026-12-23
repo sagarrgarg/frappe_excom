@@ -137,6 +137,14 @@ class TestBuilder(FrappeTestCase):
 		self.assertEqual(scope.left_out, ["Brazil"], "Brazil speaks Portuguese: left out, and said so")
 		self.assertEqual(resolve.resolve_one("zzqx nothing").resolved_as, "Unmatched")
 
+	def test_several_keywords_for_one_item_give_one_product(self):
+		"""Prod: three keywords named the same items, and the agent's product list got each item three times."""
+		rows = [{"keyword": kw, "resolved_as": "Vocabulary", "link_doctype": dt, "link_name": name, "included": 1}
+			for kw in ("water gun", "pichkari", "fun machines") for dt, name in (("Item", "FM097"), ("Item Group", GROUP))]
+		scope = resolve.scope_from(rows)
+		self.assertEqual(scope.item_codes, ["FM097"])
+		self.assertEqual(scope.item_groups, [GROUP])
+
 	def test_a_confirmed_glossary_entry_is_reused(self):
 		self.addCleanup(frappe.db.delete, "Excom AI Glossary", {"term": ["like", "squirtle%"]})
 		frappe.set_user(OWNER)

@@ -276,7 +276,8 @@ def scope_from(rows: list[dict]) -> frappe._dict:
 			if r.language:
 				s.languages.append(r.language)
 		elif r.link_doctype in key and r.resolved_as in ("Vocabulary",):
-			s[key[r.link_doctype]].append(r.link_name)
+			if r.link_name not in s[key[r.link_doctype]]:  # several keywords can name the same item
+				s[key[r.link_doctype]].append(r.link_name)
 			if r.link_doctype in ("Item Group", "Brand", "Item"):
 				same = normal(r.link_name) in (r.keyword, singular(r.keyword))
 				s.setdefault("product_words", []).append(r.link_name if same else f"{r.keyword} ({r.link_name})")

@@ -216,6 +216,26 @@ class TestAgentMail(FrappeTestCase):
 			self.assertEqual(html.count("<img"), 1, "items without a photo are left out")
 		self.assertEqual(mail.photo_cards([without] if without else []), "")
 
+	def test_photo_cards_never_show_one_product_twice(self):
+		"""Prod: an agent's product list held each item three times, so every email showed the first
+		product three times over. Each product is one card, and a description that only repeats the
+		name is not printed under it again."""
+		codes = []
+		for n in (1, 2):
+			code = f"QA-PC-{n}"
+			if not frappe.db.exists("Item", code):
+				# a bare row: only the fields a card reads (a full insert asks for an HSN code on Indian sites)
+				frappe.get_doc({"doctype": "Item", "name": code, "item_code": code, "item_name": f"QA Card Gun {n}",
+					"description": f"QA Card Gun {n}", "item_group": frappe.db.get_value("Item Group", {"is_group": 0}),
+					"stock_uom": frappe.db.get_value("UOM", {}), "image": f"/files/qa-card-{n}.png"}).db_insert()
+				self.addCleanup(frappe.db.delete, "Item", {"name": code})
+			codes.append(code)
+		html = mail.photo_cards([codes[0], codes[0], codes[0], codes[1], codes[1]])
+		self.assertEqual(html.count("<img"), 2, "one card per product")
+		self.assertIn("qa-card-1.png", html)
+		self.assertIn("qa-card-2.png", html)
+		self.assertEqual(html.count("QA Card Gun 1"), 2, "the name as the photo's alt text and the title, not a third time")
+
 	def test_warm_up_caps_and_paced_sends(self):
 		row = frappe._dict(daily_cap=30, warmup_start=nowdate(), paused=0)
 		self.assertEqual(mail.allowance(row), 5)
