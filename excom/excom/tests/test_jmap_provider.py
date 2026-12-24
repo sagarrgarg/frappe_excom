@@ -61,6 +61,7 @@ class FakeJMAP:
 		self.account_id = "a1"
 		self.api_path = "/jmap/"
 		self.max_get = 500
+		self.max_upload = 50_000_000
 		self.state = 0
 		self.forgotten_before = 0  # Email/changes from an older state -> cannotCalculateChanges
 		self.log = []  # (state, kind, email id)
@@ -163,6 +164,14 @@ class FakeJMAP:
 			return self._resp(request, 200, self.session())
 		if url.path == self.api_path and request.method == "POST":
 			return self._resp(request, 200, self.api(json.loads(request.body)))
+		m = re.match(r"^/jmap/upload/([^/]+)/$", url.path)
+		if m and request.method == "POST":
+			if m.group(1) != self.account_id:
+				return self._resp(request, 404, {"type": "about:blank", "status": 404})
+			blob_id = self._id("upl")
+			self.blobs[blob_id] = request.body
+			return self._resp(request, 201, {"accountId": self.account_id, "blobId": blob_id,
+				"type": request.headers.get("Content-Type"), "size": len(request.body)})
 		m = re.match(r"^/jmap/download/([^/]+)/([^/]+)/([^/]+)$", url.path)
 		if m and request.method == "GET":
 			blob = self.blobs.get(unquote(m.group(2)))
@@ -187,7 +196,8 @@ class FakeJMAP:
 	def session(self):
 		return {
 			"capabilities": {
-				"urn:ietf:params:jmap:core": {"maxObjectsInGet": self.max_get, "maxObjectsInSet": self.max_get, "maxCallsInRequest": 16},
+				"urn:ietf:params:jmap:core": {"maxObjectsInGet": self.max_get, "maxObjectsInSet": self.max_get, "maxCallsInRequest": 16,
+					"maxSizeUpload": self.max_upload},
 				"urn:ietf:params:jmap:mail": {}, "urn:ietf:params:jmap:submission": {},
 			},
 			"accounts": {self.account_id: {"name": USER, "isPersonal": True, "isReadOnly": False}},
@@ -340,6 +350,9 @@ class FakeJMAP:
 		for cid, obj in (args.get("create") or {}).items():
 			if not obj.get("mailboxIds") or any(m not in self.mailboxes for m in obj["mailboxIds"]):
 				not_created[cid] = {"type": "invalidProperties", "properties": ["mailboxIds"]}
+				continue
+			if any(a.get("blobId") not in self.blobs for a in obj.get("attachments") or []):
+				not_created[cid] = {"type": "blobNotFound", "notFound": [a.get("blobId") for a in obj["attachments"]]}
 				continue
 			eid = self._id("m")
 			values = {k: v["value"] for k, v in obj.get("bodyValues", {}).items()}
@@ -795,6 +808,28 @@ class TestJMAPProvider(FrappeTestCase):
 		self.assertEqual(f.emails[d["id"]]["mailboxIds"], {f.box("sent"): True})
 		self.assertNotIn("$draft", f.emails[d["id"]]["keywords"])
 		self.assertEqual(res["message_id_header"], f"<{f.emails[d['id']]['messageId'][0]}>")
+
+	def test_send_with_attachments(self):
+		"""The files go up to the server first, then the email names them (RFC 8620 §6.1, RFC 8621 §4.6)."""
+		self._seed()
+		f = self.fake
+		files = [{"filename": "quote.pdf", "mime_type": "application/pdf", "content": b"%PDF qa"},
+			{"filename": "photo.jpg", "mime_type": "image/jpeg", "content": b"\xff\xd8qa"}]
+		res = jmap.send(self.acc, self._mail(attachments=files))
+		att = f.emails[res["id"]]["_create"]["attachments"]
+		self.assertEqual([(a["name"], a["type"], a["disposition"]) for a in att],
+			[("quote.pdf", "application/pdf", "attachment"), ("photo.jpg", "image/jpeg", "attachment")])
+		self.assertEqual([f.blobs[a["blobId"]] for a in att], [b"%PDF qa", b"\xff\xd8qa"])
+		self.assertIn("textBody", f.emails[res["id"]]["_create"], "the text and HTML are still there")
+
+	def test_attachments_larger_than_the_server_takes(self):
+		self._seed()
+		self.fake.max_upload = 3
+		before = set(self.fake.emails)
+		with self.assertRaises(jmap.JMAPError) as ctx:
+			jmap.send(self.acc, self._mail(attachments=[{"filename": "quote.pdf", "mime_type": "application/pdf", "content": b"%PDF qa"}]))
+		self.assertIn("quote.pdf", str(ctx.exception))
+		self.assertEqual(set(self.fake.emails), before, "nothing half-made is left behind")
 
 	def test_send_refused(self):
 		self._seed()

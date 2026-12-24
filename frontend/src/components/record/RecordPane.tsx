@@ -8,6 +8,7 @@ import { RecordHeader } from "./RecordHeader";
 import { ContextLine } from "./ContextStrip";
 import { MessageFeed } from "./MessageFeed";
 import { Composer, type EmailDraft } from "./Composer";
+import { withFile } from "../../lib/emailFiles";
 import { ActiveCallCard } from "../voice/ActiveCallCard";
 import { AgentStrip, AgentProposals } from "./AgentStrip";
 import { TasksTab } from "./TasksTab";
@@ -140,11 +141,17 @@ function RecordBody({ contact, tab, setTab, bp, closeRecord, refreshThreads, tog
     setOptimistic((prev) => { let next = prev; if (remove) next = next.filter((x) => x.id !== remove); if (o) next = [...next, o]; return next; });
   }, []);
 
-  const fileUpload = useFileUpload(useCallback(async (fileUrl: string, messageType: string) => {
+  const fileUpload = useFileUpload(useCallback(async (fileUrl: string, messageType: string, fileName: string) => {
     if (!via) return;
+    if (via.channel === "email") {
+      // Email: the file joins the email being written and goes when it is sent (api.email.send_email).
+      setEmailDraft((d) => withFile(d, { url: fileUrl, name: fileName }, contact.contactInfo.email || ""));
+      toast.success(`${fileName || "File"} attached — it goes when you send the email`, { duration: 2500 });
+      return;
+    }
     try { await sendMessage({ thread_id: via.id, message: "", message_type: messageType, media_url: fileUrl }); onSent(); }
     catch (err) { toastError(err, "Failed to send attachment"); }
-  }, [via, sendMessage, onSent]));
+  }, [via, sendMessage, onSent, contact.contactInfo.email]));
 
   const onReplyEmail = useCallback((gmailId: string, subject: string, to: string, threadId: string) => {
     const acc = contact.allAccounts.find((a: Account) => a.id === threadId);

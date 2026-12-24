@@ -16,6 +16,9 @@ services/gmail_service.py.
 from __future__ import annotations
 
 import base64
+import json
+import uuid
+from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
@@ -220,8 +223,11 @@ def fetch_attachment(account, msg_id: str, attachment_id: str) -> bytes:
 EXTRA_HEADERS = {"list-unsubscribe", "list-unsubscribe-post", "precedence", "auto-submitted"}
 
 
-def _raw(account, mail: dict) -> str:
-	msg = MIMEMultipart("alternative")
+def _mime(account, mail: dict) -> bytes:
+	"""The message as sent: text and HTML together, and the files beside them when there are any."""
+	body = MIMEMultipart("alternative")
+	files = mail.get("attachments") or []
+	msg = MIMEMultipart("mixed") if files else body
 	msg["From"] = formataddr((mail.get("from_name") or "", account.email_address)) if mail.get("from_name") else account.email_address
 	for h, k in (("To", "to"), ("Cc", "cc"), ("Bcc", "bcc")):
 		if mail.get(k):
@@ -234,9 +240,21 @@ def _raw(account, mail: dict) -> str:
 		if name.lower() in EXTRA_HEADERS and value:
 			msg[name] = value
 	html = mail.get("body_html") or ""
-	msg.attach(MIMEText(frappe.utils.strip_html_tags(html), "plain", "utf-8"))
-	msg.attach(MIMEText(html, "html", "utf-8"))
-	return base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+	body.attach(MIMEText(frappe.utils.strip_html_tags(html), "plain", "utf-8"))
+	body.attach(MIMEText(html, "html", "utf-8"))
+	if files:
+		msg.attach(body)
+		for f in files:
+			main, _slash, sub = (f.get("mime_type") or "application/octet-stream").partition("/")
+			part = MIMEApplication(f["content"], _subtype=sub or "octet-stream")
+			part.replace_header("Content-Type", f"{main}/{sub or 'octet-stream'}")
+			part.add_header("Content-Disposition", "attachment", filename=f["filename"])
+			msg.attach(part)
+	return msg.as_bytes()
+
+
+def _raw(account, mail: dict) -> str:
+	return base64.urlsafe_b64encode(_mime(account, mail)).decode("ascii")
 
 
 def _message_body(account, mail: dict) -> dict:
@@ -249,6 +267,8 @@ def _message_body(account, mail: dict) -> dict:
 def send(account, mail: dict) -> dict:
 	if mail.get("draft_id"):
 		sent = _call(account, "POST", "drafts/send", json={"id": mail["draft_id"]})
+	elif mail.get("attachments"):
+		sent = _send_upload(account, mail)
 	else:
 		sent = _call(account, "POST", "messages/send", json=_message_body(account, mail))
 	meta = None
@@ -262,6 +282,27 @@ def send(account, mail: dict) -> dict:
 		"message_id_header": ((meta or {}).get("headers") or {}).get("Message-ID", ""),
 		"labels": sent.get("labelIds", []),
 	}
+
+
+def _send_upload(account, mail: dict) -> dict:
+	"""A message with files goes through Gmail's upload address: the plain API call takes only small
+	messages, the upload one takes up to 35 MB. One multipart/related request: the thread, then the message."""
+	boundary = f"excom-{uuid.uuid4().hex}"
+	meta = {"threadId": mail["thread_id"]} if mail.get("thread_id") else {}
+	data = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{json.dumps(meta)}\r\n"
+		f"--{boundary}\r\nContent-Type: message/rfc822\r\n\r\n").encode() + _mime(account, mail) + f"\r\n--{boundary}--".encode()
+	url = API.replace("/gmail/v1/", "/upload/gmail/v1/", 1) + "/messages/send"
+
+	def post():
+		return requests.request("POST", url, headers={**gs._headers(account.name), "Content-Type": f"multipart/related; boundary={boundary}"},
+			params={"uploadType": "multipart"}, data=data, timeout=120)
+
+	resp = post()
+	if resp.status_code == 401:
+		gs._force_token_refresh(account.name)
+		resp = post()
+	resp.raise_for_status()
+	return resp.json() if resp.content else {}
 
 
 def _modify(account, ids, add, remove) -> None:

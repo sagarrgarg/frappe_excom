@@ -15,6 +15,7 @@ import { useFileUpload } from "../../hooks/useFileUpload";
 import { useWindowStatus } from "../../hooks/useWindowStatus";
 import { useAISuggestions } from "../../hooks/useAISuggestions";
 import { useEmailDraft } from "../../hooks/useEmailDraft";
+import { withoutFile } from "../../lib/emailFiles";
 import { MOD } from "../../lib/hotkeys";
 import { cn } from "../ui/utils";
 import type { Account, UnifiedContact } from "../../types";
@@ -23,7 +24,8 @@ import { toastError } from "../ErrorDialog";
 
 const CHAR_LIMIT = 4096;
 
-export interface EmailDraft { to: string; subject: string; cc: string; bcc?: string; inReplyToGmailId: string; html?: string; sendAt?: string; /** the saved Excom Email Draft (and its mailbox copy) */ draftName?: string }
+export interface EmailAttachment { url: string; name: string }
+export interface EmailDraft { to: string; subject: string; cc: string; bcc?: string; inReplyToGmailId: string; html?: string; sendAt?: string; /** the saved Excom Email Draft (and its mailbox copy) */ draftName?: string; /** files to send with it (private Files, uploaded by the paperclip) */ attachments?: EmailAttachment[] }
 
 interface Props {
   contact: UnifiedContact;
@@ -121,9 +123,9 @@ export function Composer({ contact, via, setVia, replyingTo, clearReply, emailDr
       if (!emailDraft?.to.trim() || !html || html === "<br>") { toast.error("Recipient and body are required"); return; }
       const finalBody = signature ? `${html}<br><br><div class="excom-signature">${signature}</div>` : html;
       try {
-        const r = await sendEmail({ thread_id: threadId, to: emailDraft.to.trim(), subject: emailDraft.subject.trim() || "(No Subject)", body_html: finalBody, cc: (emailDraft.cc || "").trim(), bcc: (emailDraft.bcc || "").trim(), in_reply_to_gmail_id: emailDraft.inReplyToGmailId, send_at: emailDraft.sendAt || "", draft_name: emailDraft.draftName || "" });
+        const r = await sendEmail({ thread_id: threadId, to: emailDraft.to.trim(), subject: emailDraft.subject.trim() || "(No Subject)", body_html: finalBody, cc: (emailDraft.cc || "").trim(), bcc: (emailDraft.bcc || "").trim(), in_reply_to_gmail_id: emailDraft.inReplyToGmailId, send_at: emailDraft.sendAt || "", draft_name: emailDraft.draftName || "", attachments: JSON.stringify((emailDraft.attachments || []).map((a) => a.url)) });
         mailDraft.sent();
-        setText(""); setEmailDraft({ ...emailDraft, subject: "", inReplyToGmailId: "", html: "", sendAt: "", draftName: "" }); onSent(); toast.success(r?.message?.scheduled ? `Email scheduled for ${r.message.send_at.slice(0, 16)}` : "Email sent");
+        setText(""); setEmailDraft({ ...emailDraft, subject: "", inReplyToGmailId: "", html: "", sendAt: "", draftName: "", attachments: [] }); onSent(); toast.success(r?.message?.scheduled ? `Email scheduled for ${r.message.send_at.slice(0, 16)}` : "Email sent");
       } catch (err) { toastError(err, "Failed to send email"); }
       return;
     }
@@ -258,7 +260,18 @@ export function Composer({ contact, via, setVia, replyingTo, clearReply, emailDr
           )}
           <div className={cn("flex-1 min-w-0 rounded-lg border bg-surface", note ? "border-crayon-amber-base/60 focus-within:border-crayon-amber-base" : "border-border-strong focus-within:border-crayon-blue-base", (blocked && !note) && "opacity-70")}>
             {isEmail && !note && emailDraft ? (
-              <EmailEditor value={emailDraft.html || ""} onChange={(h) => setEmailDraft({ ...emailDraft, html: h })} placeholder="Write your email…" />
+              <>
+                <EmailEditor value={emailDraft.html || ""} onChange={(h) => setEmailDraft({ ...emailDraft, html: h })} placeholder="Write your email…" />
+                {((emailDraft.attachments?.length ?? 0) > 0 || fileUpload.uploading) && (
+                  <div className="flex flex-wrap items-center gap-1.5 px-2 pb-2 pt-1 border-t border-border" aria-label="Attachments">
+                    {(emailDraft.attachments || []).map((a) => (
+                      <Chip key={a.url} size="sm" accent="blue" icon={<Paperclip className="size-3" />} label={a.name} title={a.name} className="max-w-[220px]"
+                        onRemove={() => setEmailDraft(withoutFile(emailDraft, a.url))} />
+                    ))}
+                    {fileUpload.uploading && <span className="flex items-center gap-1 text-2xs text-ink-3"><Loader2 className="size-3 animate-spin" />Uploading…</span>}
+                  </div>
+                )}
+              </>
             ) : (
             <textarea
               ref={taRef}
@@ -288,7 +301,7 @@ export function Composer({ contact, via, setVia, replyingTo, clearReply, emailDr
           {templateRequired && !note ? (
             <Button variant="primary" onClick={() => setTemplateOpen(true)} className="shrink-0" aria-label="Pick a ready message" title="WhatsApp allows free typing only within 24 hours of their last message. A ready (approved) message restarts the chat; when they reply, you can type again."><FileText /><span className="hidden tablet:inline">Ready message</span></Button>
           ) : (
-            <Button variant={note ? "default" : "primary"} size="icon" onClick={send} disabled={busy || (!note && blocked) || (!text.trim() && !isEmail) || (isEmail && !note && !(emailDraft?.html || "").replace(/<[^>]+>/g, "").trim())} aria-label={note ? "Add note" : "Send"} title={`${note ? "Add note" : "Send"}  ${MOD}+⏎`} className={cn("shrink-0", note && "bg-crayon-amber-base text-white border-transparent hover:bg-crayon-amber-text")}>
+            <Button variant={note ? "default" : "primary"} size="icon" onClick={send} disabled={busy || (isEmail && !note && fileUpload.uploading) || (!note && blocked) || (!text.trim() && !isEmail) || (isEmail && !note && !(emailDraft?.html || "").replace(/<[^>]+>/g, "").trim())} aria-label={note ? "Add note" : "Send"} title={`${note ? "Add note" : "Send"}  ${MOD}+⏎`} className={cn("shrink-0", note && "bg-crayon-amber-base text-white border-transparent hover:bg-crayon-amber-text")}>
               {busy ? <Loader2 className="animate-spin" /> : note ? <StickyNote /> : <Send />}
             </Button>
           )}

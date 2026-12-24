@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useFrappePostCall } from "frappe-react-sdk";
-import type { EmailDraft } from "../components/record/Composer";
+import type { EmailAttachment, EmailDraft } from "../components/record/Composer";
 
 /** What the server keeps (api.email.get_email_draft / save_email_draft). */
 interface ServerDraft {
   name: string; to: string; cc: string; bcc: string; subject: string; body_html: string;
   in_reply_to_message: string; author_name: string; saved_at: string; synced: boolean; sync_error: string; origin: string;
+  attachments?: EmailAttachment[];
 }
 
 export type DraftState = "" | "saving" | "saved" | "local";
@@ -43,7 +44,7 @@ export function useEmailDraft(threadId: string, isEmail: boolean, draft: EmailDr
         const d = r?.message;
         if (gone || !d) return;
         if (hasText(draftRef.current?.html)) return; // already typing: keep what is on screen
-        const next: EmailDraft = { to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, html: d.body_html, inReplyToGmailId: d.in_reply_to_message || "", draftName: d.name };
+        const next: EmailDraft = { to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, html: d.body_html, inReplyToGmailId: d.in_reply_to_message || "", draftName: d.name, attachments: d.attachments || [] };
         lastSaved.current = snapshot(next);
         setDraft(next);
         setState(d.synced ? "saved" : "local"); setProblem(d.sync_error); setBy(d.author_name);
@@ -56,13 +57,13 @@ export function useEmailDraft(threadId: string, isEmail: boolean, draft: EmailDr
   useEffect(() => {
     if (!isEmail || !threadId || !draft) return;
     const snap = snapshot(draft);
-    if (snap === lastSaved.current || (!hasText(draft.html) && !draft.draftName)) return;
+    if (snap === lastSaved.current || (!hasText(draft.html) && !draft.draftName && !draft.attachments?.length)) return;
     const t = setTimeout(async () => {
       const d = draftRef.current;
       if (!d || snapshot(d) !== snap) return;
       setState("saving");
       try {
-        const r: any = await save({ thread_id: threadId, to: d.to, cc: d.cc || "", bcc: d.bcc || "", subject: d.subject, body_html: d.html || "", in_reply_to_message: d.inReplyToGmailId || "", draft_name: d.draftName || "" });
+        const r: any = await save({ thread_id: threadId, to: d.to, cc: d.cc || "", bcc: d.bcc || "", subject: d.subject, body_html: d.html || "", in_reply_to_message: d.inReplyToGmailId || "", draft_name: d.draftName || "", attachments: JSON.stringify(d.attachments || []) });
         const sd: ServerDraft | undefined = r?.message;
         lastSaved.current = snap;
         if (sd) {
@@ -80,7 +81,7 @@ export function useEmailDraft(threadId: string, isEmail: boolean, draft: EmailDr
     if (d?.draftName) { try { await discardCall({ draft_name: d.draftName }); } catch { /* gone already */ } }
     lastSaved.current = "";
     setState(""); setProblem(""); setBy("");
-    if (d) setDraft({ ...d, subject: "", html: "", inReplyToGmailId: "", sendAt: "", draftName: "" });
+    if (d) setDraft({ ...d, subject: "", html: "", inReplyToGmailId: "", sendAt: "", draftName: "", attachments: [] });
   };
 
   /** After a send: the draft went with it. */
@@ -90,5 +91,5 @@ export function useEmailDraft(threadId: string, isEmail: boolean, draft: EmailDr
 }
 
 function snapshot(d: EmailDraft): string {
-  return JSON.stringify([d.to, d.cc || "", d.bcc || "", d.subject, d.html || "", d.inReplyToGmailId || ""]);
+  return JSON.stringify([d.to, d.cc || "", d.bcc || "", d.subject, d.html || "", d.inReplyToGmailId || "", (d.attachments || []).map((a) => a.url)]);
 }

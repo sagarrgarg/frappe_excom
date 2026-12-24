@@ -23,7 +23,8 @@
   "subject",
   "in_reply_to_message",
   "body_html",
-  "snippet"
+  "snippet",
+  "attachments"
  ],
  "fields": [
   {
@@ -137,11 +138,18 @@
    "fieldtype": "Small Text",
    "label": "Preview",
    "ignore_xss_filter": 1
+  },
+  {
+   "description": "Files to send with it, as [{url, name}] of private Files. Kept here only; the mailbox copy is text.",
+   "fieldname": "attachments",
+   "fieldtype": "Small Text",
+   "label": "Attachments",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-08 13:00:00.000000",
+ "modified": "2026-12-24 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Excom",
  "name": "Excom Email Draft",

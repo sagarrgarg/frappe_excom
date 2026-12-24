@@ -59,12 +59,14 @@ def send_email_reply(
 	in_reply_to_gmail_id: str = "",
 	draft_name: str = "",
 	extra_headers: dict | None = None,
+	attachments=None,
 ) -> str:
 	"""
 	Send an email on a conversation and record it. Returns the Excom Message name.
 
 	in_reply_to_gmail_id: the stored mailbox id of the email answered (historic name; any server).
 	draft_name: the Excom Email Draft being sent, so the mailbox sends that draft and it leaves Drafts.
+	attachments: file URLs (or {"url", "name"}) of private Files the sender may read (channels/email/attachments.py).
 	"""
 	thread = frappe.get_doc("Excom Thread", thread_name)
 	if thread.channel != "email":
@@ -74,15 +76,20 @@ def send_email_reply(
 	# An AI agent's own user only: its own mailboxes, consent, and every recipient is the person.
 	send_rules.check(thread, recipients=[to, cc, bcc])
 
+	from excom.excom.channels.email import attachments as files_mod
+
+	files = files_mod.load(attachments) if attachments else []
 	account = frappe.get_doc("Excom Channel Account", thread.account)
 	provider = P.get(account)
 	headers = reply_headers(thread_name, in_reply_to_gmail_id)
 	mail = {"to": to, "cc": cc, "bcc": bcc, "subject": subject, "body_html": body_html, "from_name": "", **headers,
-		"headers": extra_headers or {}}
+		"headers": extra_headers or {}, "attachments": files}
 
 	from excom.excom.channels.email import drafts
 
-	handle = drafts.handle_for_send(draft_name, mail) if draft_name else ""
+	# The mailbox copy of a draft has no files (typing does not upload them again and again), so an email
+	# with files goes as a fresh one and the old copy is deleted from Drafts.
+	handle = drafts.handle_for_send(draft_name, mail) if draft_name and not files else ""
 	result = provider.send(account, {**mail, "draft_id": handle})
 	if draft_name:
 		drafts.sent(draft_name, account, handle)
@@ -108,6 +115,8 @@ def send_email_reply(
 		"label_ids": result.get("labels", []),
 		"snippet": snippet,
 	}
+	if files:
+		content_json["attachments"] = files_mod.listed(files)
 
 	now = now_datetime()
 	msg = frappe.get_doc({

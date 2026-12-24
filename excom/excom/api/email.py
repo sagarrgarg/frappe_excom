@@ -200,10 +200,12 @@ def send_email(
     in_reply_to_gmail_id: str = "",
     send_at: str = "",
     draft_name: str = "",
+    attachments: str = "",
 ):
     """
     Send an email on an existing email conversation, through the mailbox's server.
     draft_name: the draft being sent; it leaves Drafts in the mailbox too.
+    attachments: JSON list of the files' URLs (private Files the sender uploaded), sent with the email.
 
     Args:
         thread_id: Excom Thread name
@@ -221,11 +223,13 @@ def send_email(
     _check_thread_access(thread_id)  # before anything else: sending from a thread you cannot see is not allowed
     _check_send_access(thread_id)
     _claim_on_talk(thread_id)
+    from excom.excom.channels.email.attachments import urls as attachment_urls
+    files = attachment_urls(attachments)
     if send_at:
         from frappe.utils import get_datetime, now_datetime
         when = get_datetime(send_at)
         if when > now_datetime():
-            out = schedule_email(thread_id, to, subject, body_html, cc, bcc, in_reply_to_gmail_id, when)
+            out = schedule_email(thread_id, to, subject, body_html, cc, bcc, in_reply_to_gmail_id, when, files)
             if draft_name and frappe.db.get_value("Excom Email Draft", draft_name, "thread") == thread_id:
                 from excom.excom.channels.email import drafts
                 drafts.discard(draft_name)  # it waits in Scheduled now, not in Drafts
@@ -241,6 +245,7 @@ def send_email(
             bcc=bcc,
             in_reply_to_gmail_id=in_reply_to_gmail_id,
             draft_name=draft_name if draft_name and frappe.db.get_value("Excom Email Draft", draft_name, "thread") == thread_id else "",
+            attachments=files,
         )
         frappe.db.commit()
         return {"success": True, "message_name": msg_name}
@@ -342,15 +347,17 @@ def save_my_signature(signature_html: str, position: str = "Below Reply") -> dic
 
 # ─── scheduled send ───────────────────────────────────────────────────────────
 
-def schedule_email(thread_id, to, subject, body_html, cc, bcc, in_reply_to_gmail_id, when) -> dict:
-    """Park the email as an Excom Message with delivery_status Scheduled; the scheduler sends it at `when`."""
+def schedule_email(thread_id, to, subject, body_html, cc, bcc, in_reply_to_gmail_id, when, attachments=None) -> dict:
+    """Park the email as an Excom Message with delivery_status Scheduled; the scheduler sends it at `when`.
+    attachments: file URLs, read when it is sent (as the person who scheduled it)."""
     import json
     thread = frappe.get_doc("Excom Thread", thread_id)
     msg = frappe.get_doc({
         "doctype": "Excom Message", "thread": thread_id, "omni_identity": thread.omni_identity, "direction": "Outbound",
         "message_type": "Email", "channel": thread.channel, "account_doctype": thread.account_doctype, "account": thread.account,
         "delivery_status": "Scheduled", "scheduled_at": when, "content_text": frappe.utils.strip_html(body_html)[:2000],
-        "content_json": json.dumps({"to": to, "cc": cc, "bcc": bcc, "subject": subject, "body_html": body_html, "in_reply_to_gmail_id": in_reply_to_gmail_id}),
+        "content_json": json.dumps({"to": to, "cc": cc, "bcc": bcc, "subject": subject, "body_html": body_html, "in_reply_to_gmail_id": in_reply_to_gmail_id,
+            "attachments": list(attachments or [])}),
         "created_by_user": frappe.session.user,
     })
     msg.insert(ignore_permissions=True)
@@ -380,7 +387,7 @@ def send_scheduled_emails() -> None:
         try:
             p = json.loads(m.content_json or "{}")
             frappe.set_user(m.created_by_user or "Administrator")
-            send_email_reply(thread_name=m.thread, to=p.get("to", ""), subject=p.get("subject", ""), body_html=p.get("body_html", ""), cc=p.get("cc", ""), bcc=p.get("bcc", ""), in_reply_to_gmail_id=p.get("in_reply_to_gmail_id", ""))
+            send_email_reply(thread_name=m.thread, to=p.get("to", ""), subject=p.get("subject", ""), body_html=p.get("body_html", ""), cc=p.get("cc", ""), bcc=p.get("bcc", ""), in_reply_to_gmail_id=p.get("in_reply_to_gmail_id", ""), attachments=p.get("attachments") or [])
             frappe.delete_doc("Excom Message", m.name, force=True, ignore_permissions=True)
             frappe.db.commit()
         except Exception:
@@ -444,13 +451,13 @@ def get_email_draft(thread_id: str):
 
 @frappe.whitelist(methods=["POST"])
 def save_email_draft(thread_id: str, to: str = "", cc: str = "", bcc: str = "", subject: str = "",
-                     body_html: str = "", in_reply_to_message: str = "", draft_name: str = ""):
+                     body_html: str = "", in_reply_to_message: str = "", draft_name: str = "", attachments: str = ""):
     """Save while typing: here and in the mailbox's Drafts. Same access as replying."""
     from excom.excom.api.chat import _check_thread_access, _check_send_access
     from excom.excom.channels.email import drafts
     _check_thread_access(thread_id)
     _check_send_access(thread_id)
-    out = drafts.save(thread_id, to, cc, bcc, subject, body_html, in_reply_to_message, draft_name)
+    out = drafts.save(thread_id, to, cc, bcc, subject, body_html, in_reply_to_message, draft_name, attachments)
     frappe.db.commit()
     return out
 

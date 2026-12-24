@@ -18,7 +18,25 @@ from excom.excom.channels.email import providers as P
 
 DT = "Excom Email Draft"
 FIELDS = ["name", "thread", "account", "author", "origin", "to_addr", "cc", "bcc", "subject", "body_html",
-	"snippet", "in_reply_to_message", "provider_draft_id", "provider_message_id", "synced_at", "sync_error", "modified"]
+	"snippet", "in_reply_to_message", "provider_draft_id", "provider_message_id", "synced_at", "sync_error", "modified",
+	"attachments"]
+
+
+def _files(value) -> list[dict]:
+	"""The draft's files as [{"url", "name"}], from what the composer sent or what is stored."""
+	if not value:
+		return []
+	try:
+		items = frappe.parse_json(value) if isinstance(value, str) else value
+	except Exception:
+		return []
+	out, seen = [], set()
+	for item in items if isinstance(items, list) else []:
+		url = (item.get("url") if isinstance(item, dict) else item) or ""
+		if url and url not in seen:
+			seen.add(url)
+			out.append({"url": url, "name": (item.get("name") if isinstance(item, dict) else "") or url.rsplit("/", 1)[-1]})
+	return out
 
 
 def _public(row) -> dict:
@@ -27,7 +45,7 @@ def _public(row) -> dict:
 		"subject": row.subject or "", "body_html": row.body_html or "", "in_reply_to_message": row.in_reply_to_message or "",
 		"author": row.author, "author_name": frappe.utils.get_fullname(row.author) if row.author else "",
 		"origin": row.origin, "saved_at": str(row.modified), "synced": bool(row.synced_at) and not row.sync_error,
-		"sync_error": row.sync_error or "",
+		"sync_error": row.sync_error or "", "attachments": _files(row.get("attachments")),
 	}
 
 
@@ -77,8 +95,10 @@ def mail_for(thread: str, to: str, cc: str, bcc: str, subject: str, body_html: s
 
 
 def save(thread: str, to: str = "", cc: str = "", bcc: str = "", subject: str = "", body_html: str = "",
-		in_reply_to_message: str = "", name: str = "") -> dict:
-	"""Save here, then in the mailbox. A mailbox that cannot be reached leaves the draft saved here, with the reason."""
+		in_reply_to_message: str = "", name: str = "", attachments=None) -> dict:
+	"""Save here, then in the mailbox. A mailbox that cannot be reached leaves the draft saved here, with the reason.
+	The files are remembered here only: the mailbox copy is text, so typing does not upload them again and again
+	(sending with files sends a fresh email; outbound.send_email_reply)."""
 	t = frappe.db.get_value("Excom Thread", thread, ["name", "account", "channel"], as_dict=True)
 	if not t or t.channel != "email":
 		frappe.throw(_("Drafts are for email conversations"))
@@ -92,6 +112,7 @@ def save(thread: str, to: str = "", cc: str = "", bcc: str = "", subject: str = 
 		"thread": thread, "account": t.account, "author": frappe.session.user, "to_addr": to, "cc": cc, "bcc": bcc,
 		"subject": subject, "body_html": body_html, "in_reply_to_message": in_reply_to_message or None,
 		"snippet": frappe.utils.strip_html_tags(body_html or "")[:150],
+		"attachments": frappe.as_json(_files(attachments)) if _files(attachments) else None,
 	})
 	if doc.is_new():
 		doc.origin = "Excom"

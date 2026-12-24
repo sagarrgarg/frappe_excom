@@ -70,6 +70,7 @@ USING = [CORE, MAIL, SUBMISSION]
 
 TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 60
+UPLOAD_TIMEOUT = 120
 SESSION_TTL = 600  # seconds the session object is cached
 DEFAULT_MAX_OBJECTS = 500  # when the server does not say maxObjectsInGet / maxObjectsInSet
 INITIAL_SYNC_LIMIT = 2000  # messages on a first sync; older mail stays on the server, reachable by search
@@ -265,6 +266,7 @@ def _session(account, refresh: bool = False) -> dict:
 		"state": data.get("state") or "",
 		"maxObjectsInGet": cint(core.get("maxObjectsInGet")) or DEFAULT_MAX_OBJECTS,
 		"maxObjectsInSet": cint(core.get("maxObjectsInSet")) or DEFAULT_MAX_OBJECTS,
+		"maxSizeUpload": cint(core.get("maxSizeUpload")),  # 0: the server did not say
 		"submission": SUBMISSION in caps,
 	}
 	frappe.cache.set_value(key, sess, expires_in_sec=SESSION_TTL)
@@ -820,7 +822,37 @@ def _new_email(account, mail: dict, boxes: _Boxes, with_bcc: bool = True) -> dic
 	for name, value in (mail.get("headers") or {}).items():
 		if name.lower() in EXTRA_HEADERS and value:
 			email[f"header:{name}:asText"] = value  # RFC 8621 §4.1.3: a raw header set on create
+	if mail.get("attachments"):
+		email["attachments"] = _upload_files(account, mail["attachments"])
 	return email
+
+
+def _upload_files(account, files: list[dict]) -> list[dict]:
+	"""Put each file on the server (RFC 8620 §6.1) and return the email's attachment parts (RFC 8621 §4.6).
+	Every size is checked before anything goes up, so a file too big leaves nothing behind."""
+	sess = _session(account)
+	limit = sess.get("maxSizeUpload") or 0
+	for f in files:
+		if limit and len(f["content"]) > limit:
+			raise JMAPError(_("{0} is {1}; the mail server for {2} takes files up to {3}.").format(
+				f["filename"], _mb(len(f["content"])), _label(account), _mb(limit)))
+	url = sess["uploadUrl"].replace("{accountId}", quote(sess["accountId"], safe=""))
+	parts = []
+	for f in files:
+		resp = _http_request(account, "POST", url, data=f["content"], timeout=UPLOAD_TIMEOUT,
+			headers={"Content-Type": f.get("mime_type") or "application/octet-stream"})
+		if resp.status_code == 401:
+			_auth_failed(account)
+		if resp.status_code not in (200, 201):
+			raise JMAPError(_("The mail server would not take the file {0} (HTTP {1}).").format(f["filename"], resp.status_code))
+		blob = _json(account, resp)
+		parts.append({"blobId": blob["blobId"], "type": f.get("mime_type") or blob.get("type") or "application/octet-stream",
+			"name": f["filename"], "disposition": "attachment"})
+	return parts
+
+
+def _mb(size: int) -> str:
+	return f"{size / (1024 * 1024):.1f} MB"
 
 
 def _created(res: dict, creation_id: str, what: str) -> dict:
