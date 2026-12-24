@@ -27,6 +27,7 @@
   "sb_bills",
   "bills_auto_submit",
   "bill_service_item",
+  "bill_branch_cost_center",
   "bill_naming_series",
   "bill_return_naming_series",
   "cb_bills",
@@ -209,6 +210,14 @@
    "idx": 22
   },
   {
+   "depends_on": "eval:frappe.boot.bns_branch_mode=='Cost Center'",
+   "description": "Cost Center branch mode: the branch for ad bill lines whose line and account map name none.",
+   "fieldname": "bill_branch_cost_center",
+   "fieldtype": "Link",
+   "label": "Bill Branch Cost Center",
+   "options": "Cost Center"
+  },
+  {
    "default": "ADB-.YY.-.#####",
    "description": "Purchase Invoice naming series for ad bills. Must produce names of 16 characters or fewer (GST document number rule for reverse-charge self invoices).",
    "fieldname": "bill_naming_series",
@@ -348,7 +357,7 @@
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-10-18 22:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Excom Ads",
  "name": "Ads Settings",

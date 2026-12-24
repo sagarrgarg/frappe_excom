@@ -29,6 +29,11 @@ Building the draft (`_build`):
                          it on the value excluding GST (category basis "Net Total"). Never a
                          hard-coded rate.
   naming                 Ads Settings bill series (≤ 16 characters: valid GST document number).
+  cost centre            line, else its account map, else the bill's map, else the company default.
+                         Cost Center branch mode (Business Needed Solutions): the company default is
+                         not a branch; after the maps comes Ads Settings > Bill Branch Cost Center,
+                         else the bill goes to review. The header takes that setting, else the
+                         lines' one branch; each line gets its branch's mirror Location.
   credit memo            debit note: is_return = 1, return_against the original's Purchase Invoice.
   stale draft            a re-check compares the draft with the current map / supplier / TDS
                          (`context_changes`): an untouched draft is rebuilt, an edited one is a
@@ -550,6 +555,44 @@ def series_length(series: str) -> int:
 	return n
 
 
+def _branch_api():
+	"""Business Needed Solutions' branch helper when the site runs Cost Center branch mode."""
+	if "business_needed_solutions" not in frappe.get_installed_apps():
+		return None
+	from business_needed_solutions.bns_branch_accounting import branch
+
+	return branch if branch.is_cost_center_mode() else None
+
+
+def _branch_for_line(api, doc, r, line_map, m) -> str:
+	"""Cost Center mode: the line's branch, else its account map's, else the bill's
+	account map's, else Ads Settings > Bill Branch Cost Center. The company default
+	cost centre is not a branch. No branch: the bill goes to review."""
+	for value in (r.cost_center, line_map.cost_center, m.cost_center, get_settings().get("bill_branch_cost_center")):
+		if value and not api.is_unallocated(value, doc.company):
+			return value
+	raise BillProblem(
+		_(
+			"No branch for bill line {0}: set a Cost Center on the line or its account map, or Ads Settings > Bill Branch Cost Center."
+		).format(r.description or r.account or "")
+	)
+
+
+def _set_bill_branch(api, pi) -> None:
+	"""Header branch (the bill's numbering and GSTIN follow it): Ads Settings >
+	Bill Branch Cost Center, else the lines' one branch. Each line gets its own
+	branch's mirror Location."""
+	lines = {it.cost_center for it in pi.items if it.cost_center}
+	header = get_settings().get("bill_branch_cost_center") or (lines.pop() if len(lines) == 1 else None)
+	if header:
+		pi.cost_center = header
+		if pi.meta.has_field("location"):
+			pi.location = api.get_branch_details(header).mirror
+	for it in pi.items:
+		if it.meta.has_field("location") and it.cost_center and not it.get("location"):
+			it.location = api.get_branch_details(it.cost_center).mirror
+
+
 def _item(m) -> str:
 	item = m.item_code or get_settings().bill_service_item
 	if not item or not frappe.db.exists("Item", item):
@@ -636,6 +679,7 @@ def _build(doc, ctx):
 		pi.return_against = _original_pi(doc)
 	item = _item(m)
 	cost_center = m.cost_center or frappe.get_cached_value("Company", doc.company, "cost_center")
+	branch_api = _branch_api()
 	sign = -1 if is_return else 1
 	tds_category = None if m.tds_not_applicable else (m.tax_withholding_category or sup.tax_withholding_category)
 	item_meta = frappe.get_meta("Purchase Invoice Item")
@@ -646,7 +690,11 @@ def _build(doc, ctx):
 			"description": r.description,
 			"qty": sign,
 			"rate": abs(r.amount),
-			"cost_center": r.cost_center or line_map.cost_center or cost_center,
+			"cost_center": (
+				_branch_for_line(branch_api, doc, r, line_map, m)
+				if branch_api
+				else r.cost_center or line_map.cost_center or cost_center
+			),
 		}
 		if line_map.expense_account or m.expense_account:
 			row["expense_account"] = line_map.expense_account or m.expense_account
@@ -655,6 +703,8 @@ def _build(doc, ctx):
 		if tds_category and item_meta.has_field("tax_withholding_category"):
 			row["tax_withholding_category"] = tds_category
 		pi.append("items", row)
+	if branch_api:
+		_set_bill_branch(branch_api, pi)
 	pi.billing_address = m.billing_address
 	pi.set_missing_values()
 	# Re-assert what set_missing_values may have defaulted from the supplier / company.
