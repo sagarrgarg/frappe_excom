@@ -49,6 +49,35 @@ def reply_headers(thread_name: str, in_reply_to: str = "") -> dict:
 	return out
 
 
+def strip_personal_signature(body_html: str) -> str:
+	"""The body without the composer's personal signature block (<div class="excom-signature">).
+
+	Mailboxes on our own JMAP server get their signature from the mail server, stamped for the account that
+	sends (an agent's mailbox signs as the agent). The composer adds the signed-in user's Excom signature,
+	so a person taking over an agent's thread sent the agent's mail with their own name under it.
+	"""
+	if "excom-signature" not in (body_html or ""):
+		return body_html
+	from bs4 import BeautifulSoup
+
+	soup = BeautifulSoup(body_html, "html.parser")
+	blocks = soup.select("div.excom-signature")
+	if not blocks:
+		return body_html
+	for div in blocks:
+		prev = div.previous_sibling
+		# the composer puts "<br><br>" before the block: drop those too
+		for _i in range(2):
+			while prev is not None and isinstance(prev, str) and not prev.strip():
+				prev = prev.previous_sibling
+			if prev is not None and getattr(prev, "name", None) == "br":
+				nxt = prev.previous_sibling
+				prev.decompose()
+				prev = nxt
+		div.decompose()
+	return str(soup)
+
+
 def send_email_reply(
 	thread_name: str,
 	to: str,
@@ -81,6 +110,8 @@ def send_email_reply(
 	files = files_mod.load(attachments) if attachments else []
 	account = frappe.get_doc("Excom Channel Account", thread.account)
 	provider = P.get(account)
+	if P.provider_name(account) == P.JMAP:
+		body_html = strip_personal_signature(body_html)  # the mail server signs as the sending mailbox
 	headers = reply_headers(thread_name, in_reply_to_gmail_id)
 	mail = {"to": to, "cc": cc, "bcc": bcc, "subject": subject, "body_html": body_html, "from_name": "", **headers,
 		"headers": extra_headers or {}, "attachments": files}
