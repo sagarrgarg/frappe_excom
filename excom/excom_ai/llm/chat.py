@@ -12,7 +12,8 @@
     )
     result.data, result.text, result.usage.cost (USD), result.model
 
-The model is a Flow Model (keys in Flow Provider / Flow Model), reached through LiteLLM. When the call names no model
+The model is a Flow Model (keys in Flow Provider / Flow Model), reached through Flow's own model layer (flow_provider,
+the harness Flow's chat uses; no LiteLLM, which Frappe 16.68 removed). When the call names no model
 and the first one fails with a retryable error (rate limit, timeout, 5xx), the next enabled Flow Model is tried. Tool
 calls are run and answered, at most `max_steps` turns. Nothing is logged here: the caller keeps what it needs (the
 runner puts the cost on the Excom AI Task). Synchronous: call it from a background job.
@@ -47,12 +48,13 @@ class AIRefused(AIRequestFailed):
 
 
 def adapter():
-	"""The one adapter (LiteLLM). A test may name another in frappe.flags.excom_llm_adapter (a dotted path)."""
+	"""The one adapter (Frappe Flow's model layer). A test may name another in frappe.flags.excom_llm_adapter (a
+	dotted path)."""
 	if frappe.flags.excom_llm_adapter:
 		return frappe.get_attr(frappe.flags.excom_llm_adapter)()
-	from excom.excom_ai.llm.litellm_provider import LiteLLMProvider
+	from excom.excom_ai.llm.flow_provider import FlowProvider
 
-	return LiteLLMProvider()
+	return FlowProvider()
 
 
 def run(
@@ -106,7 +108,7 @@ def run(
 		for call in response.tool_calls:
 			content, is_error = _run_tool(runners.get(call.name), call, user, state)
 			tool_log.append({"name": call.name, "input": call.input, "is_error": is_error, "result": content[:500]})
-			results.append({"id": call.id, "content": content, "is_error": is_error})
+			results.append({"id": call.id, "name": call.name, "content": content, "is_error": is_error})
 		_append(request.messages, response.assistant_message)
 		_append(request.messages, ad.tool_results_message(results))
 		response = _turn(pinned, request, state)
@@ -181,7 +183,8 @@ def _turn(target, request, state):
 	try:
 		credential, auth_type = target.get_credential()
 		response = adapter().complete(request, credential=credential, auth_type=auth_type,
-									  api_base_url=target.api_base_url or "", timeout=TIMEOUT)  # fmt: skip
+									  api_base_url=target.api_base_url or "", timeout=TIMEOUT, api=target.api,
+									  params=target.params)  # fmt: skip
 	except Exception as e:
 		error_type = "Refused" if isinstance(e, ProviderRefusal) else _classify(e)
 		failure = (AIRefused if error_type == "Refused" else AIRequestFailed)(f"[{target.name}] {error_type}: {e!s}")

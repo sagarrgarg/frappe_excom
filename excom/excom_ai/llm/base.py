@@ -72,7 +72,7 @@ class ProviderHTTPError(Exception):
 class BaseProvider(ABC):
 	"""Base for every adapter.
 
-	`config` was populated from the AI Provider Type record (removed 2026-12-14; the LiteLLM adapter needs none) —
+	`config` was populated from the AI Provider Type record (removed 2026-12-14; the Flow adapter needs none) —
 	base URL, paths, auth header, wire quirks. Adapters that talk a fixed vendor
 	protocol may ignore it entirely.
 	"""

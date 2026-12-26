@@ -86,7 +86,7 @@ def quiet_until(proposal):
 
 
 def spent_today(agent: str | None = None) -> float:
-	"""AI spend today (USD, LiteLLM's price): one agent's tasks, or every agent's. From Excom AI Task.ai_cost, which
+	"""AI spend today (USD, Flow's price): one agent's tasks, or every agent's. From Excom AI Task.ai_cost, which
 	the runner adds to after every model call (excom.excom_ai.llm)."""
 	start = get_datetime(nowdate())
 	cond, params = ("agent = %(agent)s", {"agent": agent}) if agent else ("1 = 1", {})

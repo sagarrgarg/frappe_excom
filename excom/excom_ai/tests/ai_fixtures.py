@@ -1,7 +1,7 @@
 """AI fixtures for excom's tests (2026-12-14: excom calls AI through excom_ai.llm on Frappe Flow, not ai_interface).
 
 The names are the ones the tests used from ai_interface, so they read the same: make_provider makes a Frappe Flow
-Model named after it, make_provider_type puts a scripted adapter in place of LiteLLM for every call, settings_for_test
+Model named after it, make_provider_type puts a scripted adapter in place of Flow's model layer for every call, settings_for_test
 makes that model the default, ScriptedAdapter answers from a script keyed by the model's base URL label ("main" by
 default), answer() builds one scripted answer. Nothing here touches the network.
 """
@@ -34,7 +34,7 @@ class ScriptedAdapter(BaseProvider):
 	def fetch_models(self, *a, **k):
 		return []
 
-	def complete(self, request, credential="", auth_type="API Key", api_base_url="", timeout=120):
+	def complete(self, request, credential="", auth_type="API Key", api_base_url="", timeout=120, **kwargs):
 		key = (api_base_url or "main").removeprefix("https://").removesuffix(".test")
 		ScriptedAdapter.seen.append((key, json.loads(json.dumps(request.messages, default=str)), request))
 		item = ScriptedAdapter.script[key].pop(0)
@@ -48,7 +48,7 @@ class ScriptedAdapter(BaseProvider):
 
 
 def answer(text="", calls=None, stop="end_turn", cache_read=0, cache_write=0, cost=0.0092):
-	"""A scripted answer; `cost` is what LiteLLM would price it at (USD)."""
+	"""A scripted answer; `cost` is what Flow would price it at (USD)."""
 	return ProviderResponse(
 		raw_response={"cost_usd": cost},
 		content=text,

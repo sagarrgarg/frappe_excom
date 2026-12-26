@@ -1,9 +1,10 @@
 """A Frappe Flow Model as excom's AI call target (2026-12-14: excom calls AI through Frappe Flow, not AI Interface).
 
 Flow owns the providers, the models and the keys (Flow Provider, Flow Model). A target is a Flow Model by name: its
-key and base come from Flow (`model_config`: the model's own, else its provider's), its LiteLLM route from Flow
-(`litellm_route`), its vendor from the model id ("anthropic/claude-…" -> anthropic). Capabilities come from LiteLLM's
-model catalog; a model the catalog does not know is allowed. Cost is LiteLLM's, in USD (litellm_provider.py).
+model id, key, base, API and params come from Flow (`model_config`: the model's own, else its provider's), its vendor
+from the model id ("anthropic/claude-…" -> anthropic). Capabilities come from Flow's bundled model catalog
+(flow_harness); a model the catalog does not know is allowed. Cost is Flow's, in USD (flow_provider.py). Nothing
+here needs LiteLLM, which Frappe 16.68 removed.
 """
 
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from dataclasses import dataclass
 import frappe
 from frappe import _
 
-PROVIDER_TYPE = "LiteLLM"
+PROVIDER_TYPE = "Flow"
 CURRENCY = "USD"
 
 
@@ -22,10 +23,12 @@ class RoutingError(frappe.ValidationError):
 @dataclass
 class Target:
 	name: str  # the Flow Model's name
-	model_id: str  # LiteLLM's route for it
+	model_id: str  # its model id, as Flow's harness takes it ("openai/gpt-…")
 	vendor: str
 	api_key: str | None
 	api_base_url: str
+	api: str | None = None  # a custom provider's API (Frappe 16.68); None on a built-in provider
+	params: dict | None = None  # the Flow Model's own request params
 	provider_type: str = PROVIDER_TYPE
 	currency: str = CURRENCY
 
@@ -43,28 +46,23 @@ def target(model: str) -> Target:
 					 exc=RoutingError)  # fmt: skip
 	if not frappe.db.get_value("Flow Model", model, "enabled"):
 		frappe.throw(_("Flow Model {0} is disabled.").format(model), exc=RoutingError)
-	from frappe.flow.lib.model import litellm_route, model_config
+	from frappe.flow.lib.model import model_config
 
 	config = model_config(model, check_permission=False)
-	model_id, api_base = litellm_route(config["model"], config.get("api_base"))
-	return Target(name=model, model_id=model_id, vendor=(config["model"].partition("/")[0] or "custom"),
-				  api_key=config.get("api_key"), api_base_url=api_base or "")  # fmt: skip
+	return Target(name=model, model_id=config["model"], vendor=(config["model"].partition("/")[0] or "custom"),
+				  api_key=config.get("api_key"), api_base_url=config.get("api_base") or "", api=config.get("api"),
+				  params=config.get("model_params") or None)  # fmt: skip
 
 
 def capable(model: Target, req: dict) -> bool:
-	"""Whether the model can serve a call needing `req` ({vision, tools, min_context}), by LiteLLM's model catalog; a
-	model the catalog does not know can serve anything (the configuration is trusted)."""
-	import litellm
+	"""Whether the model can serve a call needing `req` ({vision, tools, min_context}), by Flow's bundled model
+	catalog; what the catalog does not know (a model it does not list, tool use, which it does not record) is
+	trusted to the configuration."""
+	from flow_harness.model import catalog
 
-	try:
-		info = litellm.get_model_info(model.model_id) or {}
-	except Exception:
-		return True
-	if req.get("vision") and info.get("supports_vision") is False:
+	if req.get("vision") and catalog.model_supports_images(model.model_id) is False:
 		return False
-	if req.get("tools") and info.get("supports_function_calling") is False:
-		return False
-	window = info.get("max_input_tokens")
+	window = catalog.model_limits(model.model_id)[0]
 	if req.get("min_context") and window and window < req["min_context"]:
 		return False
 	return True

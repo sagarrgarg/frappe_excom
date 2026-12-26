@@ -1,7 +1,7 @@
 """Excom AI engine, Phase 0.3 (HLD-007 §10, §12): the tick, the runner, proposals, ownership.
 
 Done when an "echo" agent runs end to end in Shadow with a proposal, usage and audit rows. The model
-is a scripted adapter (tests/ai_fixtures) in place of LiteLLM, on a real Flow Model, so routing and
+is a scripted adapter (tests/ai_fixtures) in place of Flow's model layer, on a real Flow Model, so routing and
 cost run for real and nothing touches the network. Background jobs are not started: dispatch is
 checked for what it would enqueue, and the runner is then called directly, as the worker would.
 """
@@ -159,7 +159,7 @@ class TestEngine(FrappeTestCase):
 		self.assertEqual(task.status, "Done", task.error)
 		self.assertTrue(task.prompt_versions and task.effort == "low")
 		self.assertEqual(task.model, PROVIDER, "the Flow Model that answered")
-		self.assertGreater(task.ai_cost, 0, "LiteLLM's price of the call, on the task")
+		self.assertGreater(task.ai_cost, 0, "Flow's price of the call, on the task")
 		self.assertIn("never deny being an AI", request.system[0]["text"])
 		self.assertIn("Sell water guns", request.system[1]["text"])
 		self.assertTrue(all(b.get("cache") for b in request.system))

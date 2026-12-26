@@ -1,5 +1,5 @@
 """excom's own AI client on Frappe Flow (excom_ai.llm, 2026-12-14): which model a call uses, the fallback on a
-retryable failure, tools, the JSON repair turn, cost. A scripted adapter (tests/ai_fixtures) stands in for LiteLLM,
+retryable failure, tools, the JSON repair turn, cost. A scripted adapter (tests/ai_fixtures) stands in for Flow's model layer,
 so nothing touches the network."""
 
 from unittest.mock import patch
